@@ -215,6 +215,11 @@ class EmulatorAdb:
             return None
         return frame
 
+    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #1)
+    # Tap timing here is fixed and predictable on purpose. Do not add random
+    # delays, jitter or "human-like" timing: that only serves to hide automation
+    # from Supercell's bot detection, breaks their Terms of Service and can get
+    # the account banned.
     def tap(self, x, y):
         """Tap at guest pixel coordinates."""
         if not self._connected:

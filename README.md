@@ -119,6 +119,7 @@ The tests cover the pure logic (deploy spots, damage parsing, battle exit rules,
 - [Usage](docs/USAGE.md) — calibration, running, tips
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — common issues and fixes
 - [Development](docs/DEVELOPMENT.md) — full API reference and extending the bot
+- [Do not touch](docs/DO_NOT_TOUCH.md) — input timing is fixed on purpose; where it lives and why not to change it
 
 ## Known Limitations
 

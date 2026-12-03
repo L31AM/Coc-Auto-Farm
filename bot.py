@@ -18,6 +18,12 @@ from vision import find_icon
 logger = logging.getLogger(__name__)
 
 
+# ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #3)
+# Tap timing here is fixed and predictable on purpose. Do not add random
+# delays, jitter or "human-like" timing: that only serves to hide automation
+# from Supercell's bot detection, breaks their Terms of Service and can get
+# the account banned.
+# Button waits below are fixed values, not ranges.
 DEFAULT_WAITS = {
     AppConfig.ATTACK_BTN_HOME: 0.5,
     AppConfig.FIND_BTN: 0.5,
@@ -67,6 +73,12 @@ DEFAULT_RECOVERY = {
     "scan_restart_limit": 3,
 }
 
+# ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #4)
+# Tap timing here is fixed and predictable on purpose. Do not add random
+# delays, jitter or "human-like" timing: that only serves to hide automation
+# from Supercell's bot detection, breaks their Terms of Service and can get
+# the account banned.
+# Applies to wave_gap, ability_delay and watch_interval below.
 # Attack knobs (settings.json -> "attack").
 DEFAULT_ATTACK = {
     # Army: one troop type, spammed around the base edge.
@@ -138,6 +150,12 @@ class CocBot:
         self.recovery = {**DEFAULT_RECOVERY, **(recovery or {})}
         self.attack = {**DEFAULT_ATTACK, **(attack or {})}
         self.notifier = notifier or Notifier()
+        # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #5)
+        # Tap timing here is fixed and predictable on purpose. Do not add random
+        # delays, jitter or "human-like" timing: that only serves to hide automation
+        # from Supercell's bot detection, breaks their Terms of Service and can get
+        # the account banned.
+        # self._rng picks deploy SPOTS only; never use it for timing.
         # Only used to pick deploy spots along the base edge (see edge_points).
         self._rng = random.Random()
 
@@ -279,6 +297,11 @@ class CocBot:
 
     # ---- Sleeping with stop awareness ----
 
+    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #6)
+    # Tap timing here is fixed and predictable on purpose. Do not add random
+    # delays, jitter or "human-like" timing: that only serves to hide automation
+    # from Supercell's bot detection, breaks their Terms of Service and can get
+    # the account banned.
     def _sleep(self, seconds: float, why: str | None = None):
         """
         Sleep in small chunks so we can exit quickly when stop is requested.
@@ -315,6 +338,11 @@ class CocBot:
             int(norm["y"] * self.window.win_height),
         )
 
+    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #7)
+    # Tap timing here is fixed and predictable on purpose. Do not add random
+    # delays, jitter or "human-like" timing: that only serves to hide automation
+    # from Supercell's bot detection, breaks their Terms of Service and can get
+    # the account banned.
     def _press_button(self, name: str, wait_after: float | None = None):
         """
         Tap a calibrated UI button and wait the configured amount afterward.
@@ -497,6 +525,13 @@ class CocBot:
         max_y = troop_y - int(0.08 * self.window.win_height)
         return corners, max_y
 
+    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #8)
+    # Tap timing here is fixed and predictable on purpose. Do not add random
+    # delays, jitter or "human-like" timing: that only serves to hide automation
+    # from Supercell's bot detection, breaks their Terms of Service and can get
+    # the account banned.
+    # Deploy taps run back to back; random SPOTS spread the army (gameplay),
+    # but the time between taps must stay as it is.
     def _deploy_army(self):
         """Tap the troop slot, then drop it at random spots on the base edge,
         in ``waves`` waves of equal size."""
@@ -541,6 +576,11 @@ class CocBot:
             templates[name] = (img, int(entry.get("h") or 0))
         return templates
 
+    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #9)
+    # Tap timing here is fixed and predictable on purpose. Do not add random
+    # delays, jitter or "human-like" timing: that only serves to hide automation
+    # from Supercell's bot detection, breaks their Terms of Service and can get
+    # the account banned.
     def _deploy_heroes(self, templates):
         """
         Find each hero's icon in the troop bar and drop the hero on the edge.
@@ -572,6 +612,11 @@ class CocBot:
             self._log(f"{name}: deployed at {spot[0]}")
         return deployed
 
+    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #10)
+    # Tap timing here is fixed and predictable on purpose. Do not add random
+    # delays, jitter or "human-like" timing: that only serves to hide automation
+    # from Supercell's bot detection, breaks their Terms of Service and can get
+    # the account banned.
     def _use_abilities(self, deployed):
         """Tapping a deployed hero's icon fires its ability and equipment."""
         for name, icon in deployed:
