@@ -26,8 +26,6 @@ from settings import load_settings
 
 logger = logging.getLogger(__name__)
 
-PLAYER_COLORS = None  # reserved (mirrors calibrate styling); kept for future use
-
 
 def clamp_point(x, y, w, h):
     """Clamp a point into the frame; returns clamped (x, y) and a clamped flag."""

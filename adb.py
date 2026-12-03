@@ -150,7 +150,7 @@ class EmulatorAdb:
 
     def _is_device(self, serial):
         p = self._run(["devices"], timeout=8)
-        if p.returncode != 0:
+        if p is None or p.returncode != 0:
             return False
         for line in p.stdout.decode("utf-8", "ignore").splitlines():
             parts = line.split()
@@ -222,11 +222,4 @@ class EmulatorAdb:
         p = self._run(
             ["shell", "input", "tap", str(int(x)), str(int(y))], timeout=10
         )
-        return p is not None and p.returncode == 0
-
-    def keyevent(self, keycode):
-        """Send a raw Android key event (e.g. 3 = HOME, 4 = BACK)."""
-        if not self._connected:
-            return False
-        p = self._run(["shell", "input", "keyevent", str(int(keycode))], timeout=10)
         return p is not None and p.returncode == 0

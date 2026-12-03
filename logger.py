@@ -1,4 +1,5 @@
 import logging
+import logging.handlers
 import os
 import sys
 
@@ -23,9 +24,12 @@ def setup_logging(level=logging.INFO):
         datefmt="%H:%M:%S"
     )
 
-    fh = logging.FileHandler(
+    # Every tap is logged at DEBUG, so cap the file: 5 MB, 3 old copies kept.
+    fh = logging.handlers.RotatingFileHandler(
         os.path.join(log_dir, "bot.log"),
-        encoding="utf-8"
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8",
     )
     fh.setLevel(logging.DEBUG)
     fh.setFormatter(formatter)

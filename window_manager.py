@@ -16,10 +16,6 @@ class WindowManager:
         self.win_width = 0
         self.win_height = 0
 
-    def focus_window(self):
-        # Background mode needs no window activation.
-        pass
-
     def get_rect(self):
         #Get the guest rectangle (left, top, width, height)
         w, h = self.adb.resolution()

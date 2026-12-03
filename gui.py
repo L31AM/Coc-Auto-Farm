@@ -116,16 +116,22 @@ class BotGUI:
         log_frame.rowconfigure(0, weight=1)
 
     def _on_start(self):
-        targets = (
-            self.min_gold.get(),
-            self.min_elixir.get(),
-            self.min_dark.get(),
-        )
-        goals = (
-            self.goal_gold.get(),
-            self.goal_elixir.get(),
-            self.goal_dark.get(),
-        )
+        try:
+            targets = (
+                self.min_gold.get(),
+                self.min_elixir.get(),
+                self.min_dark.get(),
+            )
+            goals = (
+                self.goal_gold.get(),
+                self.goal_elixir.get(),
+                self.goal_dark.get(),
+            )
+        except tk.TclError:
+            messagebox.showerror(
+                "Invalid number", "Every threshold and goal must be a whole number."
+            )
+            return
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
         self.status_var.set("starting...")

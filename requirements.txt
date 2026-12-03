@@ -1,24 +1,9 @@
-# Core computer vision and ML
-ultralytics>=8.0.0
-opencv-python>=4.8.0
-numpy>=1.24.0
-easyocr>=1.7.0
-
-# Calibration screenshot previewer
-Pillow>=10.0.0
-
-# Keyboard input
-keyboard>=0.13.5
-
-# Standard library (included, listed for reference):
-# - tkinter (built-in with Python)
-# - logging (built-in)
-# - os (built-in)
-# - sys (built-in)
-# - threading (built-in)
-# - time (built-in)
-# - queue (built-in)
-
-# Optional: for GPU acceleration (install if you have NVIDIA GPU)
-# torch>=2.0.0  # Uncomment for CUDA support
-# torchvision>=0.15.0  # Uncomment for torch vision utilities
+# Pinned to the versions this bot was last tested with.
+# torch is installed by ultralytics; for NVIDIA GPU support install the CUDA
+# build of torch from https://pytorch.org first.
+ultralytics==8.4.175
+opencv-python==5.0.0.93
+numpy==2.4.6
+easyocr==1.7.2
+Pillow==12.3.0
+keyboard==0.13.5

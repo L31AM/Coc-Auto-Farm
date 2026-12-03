@@ -35,10 +35,16 @@ def load_settings():
 
 
 def save_settings(data):
-    """Write settings.json. Returns True on success, False on failure."""
+    """Write settings.json. Returns True on success, False on failure.
+
+    Writes a temp file first and swaps it in, so a crash mid-write never
+    leaves a half-written file (which would silently wipe the calibration).
+    """
+    tmp = SETTINGS_PATH + ".tmp"
     try:
-        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, SETTINGS_PATH)
         return True
     except OSError:
         return False

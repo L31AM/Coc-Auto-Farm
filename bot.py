@@ -755,9 +755,9 @@ class CocBot:
             while not self._stop_event.is_set():
                 # Check total goals
                 if (
-                    totals["gold"] > g_goal
-                    and totals["elixir"] > e_goal
-                    and totals["delixir"] > de_goal
+                    totals["gold"] >= g_goal
+                    and totals["elixir"] >= e_goal
+                    and totals["delixir"] >= de_goal
                 ):
                     e_time = time.time()
                     mins = (e_time - st_time) // 60

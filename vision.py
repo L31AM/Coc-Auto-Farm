@@ -14,6 +14,11 @@ _OCR_ALLOWLIST = "0123456789.,KMBkmb"
 
 _SUFFIX_MULTIPLIERS = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
 
+# No single base or raid holds more loot than this. A bigger read is an OCR
+# slip (e.g. a trailing "8" read as "B" turns 123,458 into 12,345 billion), so
+# it is treated as unreadable instead of passing every threshold.
+MAX_LOOT_VALUE = 100_000_000
+
 
 def configure_easyocr_paths():
     """
@@ -51,15 +56,21 @@ def parse_loot_number(text: str) -> str:
         "+650K"     -> "650000"
         "1.2M"      -> "1200000"
         "Gold"      -> "0"
+        "12345B"    -> "0"   (above MAX_LOOT_VALUE: an OCR slip)
     """
+    value = _parse_loot_int(text)
+    return str(value) if value <= MAX_LOOT_VALUE else "0"
+
+
+def _parse_loot_int(text: str) -> int:
     if not text:
-        return "0"
+        return 0
 
     cleaned = (
         text.strip().lower().replace(",", "").replace(" ", "").replace("+", "")
     )
     if not cleaned:
-        return "0"
+        return 0
 
     suffix = cleaned[-1]
     if suffix in _SUFFIX_MULTIPLIERS:
@@ -69,12 +80,12 @@ def parse_loot_number(text: str) -> str:
         except ValueError:
             digits = "".join(ch for ch in core if ch.isdigit())
             value = float(digits or "0") * _SUFFIX_MULTIPLIERS[suffix]
-        return str(int(round(value)))
+        return int(round(value))
 
     # No multiplier: every separator is a thousands separator, so drop all
     # non-digits ("1.234.567" and "1,234,567" both become "1234567").
     digits = "".join(ch for ch in cleaned if ch.isdigit())
-    return digits or "0"
+    return int(digits or "0")
 
 
 class VisionManager:
@@ -121,26 +132,6 @@ class VisionManager:
             except Exception as e:
                 raise RuntimeError(f"Failed to load EasyOCR reader: {e}")
     
-    def detect(self, frame, class_names, conf=None):
-        """
-        Run YOLO inference on frame, return center-point detections.
-
-        Args:
-            frame: np.ndarray, BGR format (OpenCV compatible)
-            class_names: list of class name strings to filter for (e.g., ['gold', 'elixir'])
-            conf: confidence threshold. If None, uses config.conf
-
-        Returns:
-            dict: {class_name: [(cx, cy), (cx, cy), ...]}
-                  with center coordinates relative to frame origin (0,0)
-                  (NOT window origin)
-        """
-        details = self.detect_with_details(frame, class_names, conf)
-        return {
-            cls: [item["center"] for item in items]
-            for cls, items in details.items()
-        }
-
     def detect_with_details(self, frame, class_names, conf=None):
         """
         Run YOLO inference on frame, returning centers and bounding boxes.
