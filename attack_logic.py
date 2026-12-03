@@ -58,6 +58,47 @@ def edge_points(corners, n, rng, max_y=None):
     return points
 
 
+def snap_to_red_edge(point, center, mask, margin, max_y=None):
+    """
+    Move a deploy ``point`` onto the edge of the red no-deploy zone.
+
+    Walks the ray from the base ``center`` through ``point`` and finds the
+    outermost red pixel of ``mask`` (``mask[y][x]`` truthy = red) on it, then
+    returns the spot ``margin`` pixels beyond it. So a point inside the red
+    zone is pushed out to its edge, and a point far outside is pulled in to it
+    (troops land close to the buildings either way).
+
+    Returns ``point`` unchanged when the ray never crosses the red zone, or
+    when the snapped spot would be below ``max_y`` (the troop bar).
+    """
+    h, w = len(mask), len(mask[0])
+    cx, cy = center
+    dx, dy = point[0] - cx, point[1] - cy
+    length = math.hypot(dx, dy)
+    if length == 0:
+        return point
+    ux, uy = dx / length, dy / length
+
+    last_red = None
+    t = 0
+    while True:
+        x, y = int(cx + ux * t), int(cy + uy * t)
+        if not (0 <= x < w and 0 <= y < h):
+            break
+        if mask[y][x]:
+            last_red = t
+        t += 1
+    if last_red is None:
+        return point
+
+    t = last_red + margin
+    x = min(w - 1, max(0, int(cx + ux * t)))
+    y = min(h - 1, max(0, int(cy + uy * t)))
+    if max_y is not None and y > max_y:
+        return point
+    return (x, y)
+
+
 def parse_percent(text):
     """
     Overall-damage OCR text -> 0..100, or None when it can't be read.

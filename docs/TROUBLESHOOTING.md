@@ -127,3 +127,18 @@ match score in the log is close (e.g. 0.6), lower `attack.hero_match` to `0.6`.
 The damage box is in the wrong place, so the number can't be read. Use
 `python pinpoint.py --button damage_tl` (and `damage_br`) to see where the box
 corners are, then recalibrate them tightly around the overall-damage number.
+
+## Troops land in the wrong place / "red zone not seen"
+
+Each raid saves `logs/red_zone.png`: the battle screen with the red no-deploy
+zone the bot found painted solid red. Troops are dropped just outside that
+shape.
+
+- **The log says `red zone not seen; using the calibrated edge`**: the red tint
+  was not caught. Make sure the four `deploy_*` corners surround the base, so
+  their middle (the spot tapped to show the zone) is on a building.
+- **The painted shape is wrong** (too small, or a different area): set
+  `"find_red_edge": false` under `attack` to go back to the calibrated diamond,
+  and send the `red_zone.png` so the detection can be tuned.
+- **Troops land too far from / too close to the red line**: change
+  `attack.red_edge_margin` (default `0.02`).

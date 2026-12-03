@@ -118,9 +118,14 @@ bot keeps running either way. The status line shows
 - At the start of the battle, before anything is deployed, finds each
   calibrated **hero** icon in the troop bar (a hero that is upgrading is
   missing and skipped; the match score is logged).
-- Taps the troop slot and drops **Troops to deploy** troops (default 22) at
-  random spots along the calibrated diamond edge, spread around all four
-  sides. Then drops each found hero on the edge and, `attack.ability_delay`
+- Taps the troop slot, then taps the middle of the base once: that spot is
+  always forbidden, so no troop is used, but the game shows the **red
+  no-deploy zone**. The bot compares the screen before and after to find it.
+- Drops **Troops to deploy** troops (default 22) at random spots around all
+  four sides: each spot starts on the calibrated diamond and is moved along
+  the line from the base centre to **just outside the red edge** (pushed out
+  if it was inside the red zone, pulled in if it was far away). If the red
+  zone could not be seen, the calibrated diamond is used as is. Then drops each found hero on the edge and, `attack.ability_delay`
   seconds later, taps each hero again to fire its **ability and equipment**.
 - Watches the **overall damage** (OCR, about once a second) and leaves the
   battle as soon as it reaches `attack.exit_percent` (default **50%**).

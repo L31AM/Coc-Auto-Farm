@@ -93,6 +93,8 @@ Only list the keys you want to change.
 | `taps` | `22` | Troops to deploy per raid (one tap = one troop). The GUI's *Troops to deploy* field overrides it |
 | `waves` | `1` | The taps are split into this many waves |
 | `wave_gap` | `1.0` | Seconds between waves |
+| `find_red_edge` | `true` | At battle start, tap the base centre once (a no-deploy spot, so no troop is used) to make the game show the red no-deploy zone, then move every deploy spot to just outside its edge. `false` = use the calibrated diamond as is |
+| `red_edge_margin` | `0.02` | How far outside the red edge to deploy, as a fraction of the screen height |
 | `ability_delay` | `8.0` | Seconds after the heroes land before their ability / equipment is fired |
 | `hero_match` | `0.7` | 0–1: how closely a troop-bar icon must match its saved picture. Lower it if a hero that is available is reported as skipped |
 | `exit_percent` | `50` | Leave the battle as soon as overall damage reaches this |

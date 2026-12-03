@@ -82,3 +82,38 @@ def test_watch_one_good_read_resets_misses():
     w.update(None, 2)
     w.update(10, 3)
     assert w.update(None, 4) is None
+
+
+def _square_mask(size=200, lo=60, hi=140):
+    """size x size grid, red (True) inside the square [lo, hi)."""
+    return [[lo <= x < hi and lo <= y < hi for x in range(size)] for y in range(size)]
+
+
+def test_snap_pulls_far_point_in_to_the_red_edge():
+    from attack_logic import snap_to_red_edge
+
+    mask = _square_mask()
+    # center (100,100); point far right at (190,100); red ends at x=139
+    assert snap_to_red_edge((190, 100), (100, 100), mask, margin=5) == (144, 100)
+
+
+def test_snap_pushes_inside_point_out_to_the_red_edge():
+    from attack_logic import snap_to_red_edge
+
+    mask = _square_mask()
+    assert snap_to_red_edge((110, 100), (100, 100), mask, margin=5) == (144, 100)
+
+
+def test_snap_keeps_point_when_no_red_on_the_ray():
+    from attack_logic import snap_to_red_edge
+
+    mask = [[False] * 50 for _ in range(50)]
+    assert snap_to_red_edge((40, 10), (25, 25), mask, margin=3) == (40, 10)
+
+
+def test_snap_never_goes_below_the_troop_bar():
+    from attack_logic import snap_to_red_edge
+
+    mask = _square_mask()
+    # straight down: snapped y would be 144 > max_y 120 -> keep original
+    assert snap_to_red_edge((100, 110), (100, 100), mask, margin=5, max_y=120) == (100, 110)

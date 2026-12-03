@@ -72,3 +72,27 @@ def test_find_icon_finds_and_rejects():
     other = rng.integers(0, 255, (40, 40), dtype=np.uint8)
     pos, score = find_icon(frame, other, y_from=300)
     assert pos is None and score < 0.7
+
+
+def test_red_zone_mask_finds_the_tinted_region():
+    import numpy as np
+
+    from vision import red_zone_mask
+
+    rng = np.random.default_rng(1)
+    before = rng.integers(40, 120, (300, 400, 3), dtype=np.uint8)
+    after = before.copy()
+    after[100:200, 150:300, 2] += 80          # zone tinted red
+    after[10:13, 10:13, 2] += 80              # tiny speck (animation) ignored
+    mask = red_zone_mask(before, after)
+    assert mask is not None
+    assert mask[150, 200] and not mask[11, 11] and not mask[250, 50]
+
+
+def test_red_zone_mask_none_when_nothing_changed():
+    import numpy as np
+
+    from vision import red_zone_mask
+
+    frame = np.full((100, 100, 3), 80, dtype=np.uint8)
+    assert red_zone_mask(frame, frame.copy()) is None

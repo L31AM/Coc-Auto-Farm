@@ -220,6 +220,36 @@ class VisionManager:
         return " ".join(str(part) for part in ocr_result) if ocr_result else ""
 
 
+def red_zone_mask(before, after, threshold=25, min_area=0.01):
+    """
+    The red no-deploy zone, from two frames taken just before and just after
+    a tap on a forbidden spot (the game then tints that zone red).
+
+    Compares how much redder each pixel got, keeps the biggest connected red
+    region (animations elsewhere only make small specks) and returns it as a
+    bool array, or None when no region covers at least ``min_area`` of the
+    screen (the tint was missed).
+    """
+    import numpy as np
+
+    b = before.astype(np.int16)
+    a = after.astype(np.int16)
+
+    def redness(f):
+        return f[:, :, 2] - (f[:, :, 0] + f[:, :, 1]) // 2
+
+    mask = ((redness(a) - redness(b)) > threshold).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    if n <= 1:
+        return None
+    biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[biggest, cv2.CC_STAT_AREA] < min_area * mask.size:
+        return None
+    return labels == biggest
+
+
 def find_icon(frame, template, y_from, threshold=0.7):
     """
     Look for ``template`` (a small picture, same colour format as ``frame``)

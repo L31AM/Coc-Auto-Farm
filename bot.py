@@ -8,12 +8,19 @@ import time
 
 import cv2
 
-from attack_logic import ENDED, SUCCESS, BattleWatch, edge_points, parse_percent
+from attack_logic import (
+    ENDED,
+    SUCCESS,
+    BattleWatch,
+    edge_points,
+    parse_percent,
+    snap_to_red_edge,
+)
 from config import DAMAGE_BOX, DEPLOY_CORNERS, HEROES, REQUIRED_CONTROLS, AppConfig
 from notify import Notifier
 from stats import SessionStats, append_raid_csv
 from utils import user_path
-from vision import find_icon
+from vision import find_icon, red_zone_mask
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +98,11 @@ DEFAULT_ATTACK = {
     "waves": 1,             # taps are split into this many waves
     "wave_gap": 1.0,        # seconds between waves
     # Heroes
+    # Red edge: at battle start one tap on the base centre (always a no-deploy
+    # spot, so no troop is used) makes the game show the red no-deploy zone;
+    # every deploy spot is then moved to just outside its edge.
+    "find_red_edge": True,
+    "red_edge_margin": 0.02,  # how far outside the red edge (fraction of screen height)
     "ability_delay": 8.0,   # seconds after the heroes land before their ability
     "hero_match": 0.7,      # 0..1, how closely a bar icon must match its picture
     # Leaving the battle
@@ -544,6 +556,46 @@ class CocBot:
         max_y = troop_y - int(0.08 * self.window.win_height)
         return corners, max_y
 
+    def _find_red_zone(self, corners):
+        """
+        Make the game show the red no-deploy zone and return it as a mask
+        (None if it could not be seen). Call with the troop slot selected:
+        tapping the base centre is forbidden there, so no troop is used.
+        A picture of what was found is saved to logs/red_zone.png.
+        """
+        center = (
+            sum(x for x, _ in corners) // 4,
+            sum(y for _, y in corners) // 4,
+        )
+        before = self.window.capture_window()
+        self.auto.click(center)
+        after = self.window.capture_window()
+        mask = red_zone_mask(before, after)
+        if mask is None:
+            # The tint can take a moment to show; look once more.
+            after = self.window.capture_window()
+            mask = red_zone_mask(before, after)
+        if mask is None:
+            self._log("red zone not seen; using the calibrated edge")
+            return None, center
+        self._log(f"red zone found ({mask.mean() * 100:.0f}% of the screen)")
+        try:
+            view = after.copy()
+            view[mask] = (0, 0, 255)
+            cv2.imwrite(user_path("logs/red_zone.png"), view)
+        except Exception as e:
+            logger.debug(f"red zone dump failed: {e}")
+        return mask, center
+
+    def _spots(self, n, corners, max_y, zone):
+        """n deploy spots on the edge, moved onto the red edge when known."""
+        points = edge_points(corners, n, self._rng, max_y)
+        mask, center = zone
+        if mask is None:
+            return points
+        margin = int(float(self.attack["red_edge_margin"]) * self.window.win_height)
+        return [snap_to_red_edge(p, center, mask, margin, max_y) for p in points]
+
     # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #8: troop deploy: tap troop slot, then drop on the edge
     # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
     # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
@@ -556,10 +608,12 @@ class CocBot:
     # │ this randomness into timing (no random sleeps, no random tap order delays).
     # └──
     def _deploy_army(self):
-        """Tap the troop slot, then drop it at random spots on the base edge,
-        in ``waves`` waves of equal size."""
+        """Tap the troop slot, then drop it at random spots on the base edge
+        (moved onto the red edge when it was found), in ``waves`` waves of
+        equal size. Returns the red zone for the heroes."""
         corners, max_y = self._deploy_area()
         troop = self._button_coords(self.config.TROOP)
+        zone = (None, None)
         taps = max(1, int(self.attack["taps"]))
         waves = max(1, int(self.attack["waves"]))
         per_wave = math.ceil(taps / waves)
@@ -569,7 +623,9 @@ class CocBot:
             if self._stop_event.is_set():
                 break
             self.auto.click(troop)
-            points = edge_points(corners, min(per_wave, taps - sent), self._rng, max_y)
+            if wave == 1 and self.attack["find_red_edge"]:
+                zone = self._find_red_zone(corners)
+            points = self._spots(min(per_wave, taps - sent), corners, max_y, zone)
             for x, y in points:
                 logger.debug(f"deploy tap at ({x}, {y})")
                 self.auto.click(x, y)
@@ -578,7 +634,7 @@ class CocBot:
             if sent >= taps:
                 break
             self._sleep(self.attack["wave_gap"], why="wave gap")
-        return sent
+        return zone
 
     def _load_hero_templates(self):
         """
@@ -649,11 +705,11 @@ class CocBot:
     # │ calibrated deploy_* corners and attack.taps / attack.waves. Do NOT turn
     # │ this randomness into timing (no random sleeps, no random tap order delays).
     # └──
-    def _deploy_heroes(self, heroes):
-        """Drop each hero found by _find_heroes on the base edge."""
+    def _deploy_heroes(self, heroes, zone):
+        """Drop each hero found by _find_heroes on the (red) edge."""
         corners, max_y = self._deploy_area()
         for name, icon in heroes:
-            spot = edge_points(corners, 1, self._rng, max_y)
+            spot = self._spots(1, corners, max_y, zone)
             if not spot:
                 continue
             self.auto.click(icon)
@@ -721,9 +777,9 @@ class CocBot:
     def _raid(self, templates):
         """One full attack. Returns (result, damage, battle_ended_itself)."""
         heroes = self._find_heroes(templates)  # before any troop lands
-        self._deploy_army()
+        zone = self._deploy_army()
         if not self._stop_event.is_set():
-            self._deploy_heroes(heroes)
+            self._deploy_heroes(heroes, zone)
         result, damage = self._watch_battle(heroes, time.time())
         ended = result == ENDED
         if ended:
