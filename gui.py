@@ -2,6 +2,8 @@ import queue
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from bot import MAX_SESSION_MINUTES
+
 
 class BotGUI:
     """
@@ -15,11 +17,19 @@ class BotGUI:
         self.msg_queue = msg_queue
 
         self.root.title("COC Auto Farm")
-        self.root.geometry("500x520")
-        self.root.minsize(450, 450)
+        self.root.geometry("520x680")
+        self.root.minsize(470, 600)
 
         self._build_ui()
         self._poll_queue()
+
+    def _number_field(self, parent, label, row, value):
+        ttk.Label(parent, text=label).grid(column=1, row=row, sticky=tk.W)
+        var = tk.IntVar(value=value)
+        ttk.Entry(parent, width=10, textvariable=var).grid(
+            column=2, row=row, sticky=(tk.W, tk.E)
+        )
+        return var
 
     def _build_ui(self):
         mainframe = ttk.Frame(self.root, padding="10 10 10 10")
@@ -31,51 +41,26 @@ class BotGUI:
         ttk.Label(mainframe, text="--- Thresholds (attack if above) ---").grid(
             column=1, row=0, columnspan=2, sticky=tk.W, pady=(0, 5)
         )
+        self.min_gold = self._number_field(mainframe, "Min Gold", 1, 500000)
+        self.min_elixir = self._number_field(mainframe, "Min Elixir", 2, 500000)
+        self.min_dark = self._number_field(mainframe, "Min Dark Elixir", 3, 0)
 
-        ttk.Label(mainframe, text="Min Gold").grid(column=1, row=1, sticky=tk.W)
-        self.min_gold = tk.IntVar(value=500000)
-        ttk.Entry(mainframe, width=10, textvariable=self.min_gold).grid(
-            column=2, row=1, sticky=(tk.W, tk.E)
-        )
-
-        ttk.Label(mainframe, text="Min Elixir").grid(column=1, row=2, sticky=tk.W)
-        self.min_elixir = tk.IntVar(value=500000)
-        ttk.Entry(mainframe, width=10, textvariable=self.min_elixir).grid(
-            column=2, row=2, sticky=(tk.W, tk.E)
-        )
-
-        ttk.Label(mainframe, text="Min Dark Elixir").grid(column=1, row=3, sticky=tk.W)
-        self.min_dark = tk.IntVar(value=0)
-        ttk.Entry(mainframe, width=10, textvariable=self.min_dark).grid(
-            column=2, row=3, sticky=(tk.W, tk.E)
-        )
-
-        # --- Goals (stop when totals exceed) ---
+        # --- Goals (stop when totals reach) ---
         ttk.Label(mainframe, text="--- Goals (stop farm when reached) ---").grid(
             column=1, row=4, columnspan=2, sticky=tk.W, pady=(10, 5)
         )
+        self.goal_gold = self._number_field(mainframe, "Total Gold", 5, 20000000)
+        self.goal_elixir = self._number_field(mainframe, "Total Elixir", 6, 20000000)
+        self.goal_dark = self._number_field(mainframe, "Total Dark Elixir", 7, 0)
 
-        ttk.Label(mainframe, text="Total Gold").grid(column=1, row=5, sticky=tk.W)
-        self.goal_gold = tk.IntVar(value=20000000)
-        ttk.Entry(mainframe, width=10, textvariable=self.goal_gold).grid(
-            column=2, row=5, sticky=(tk.W, tk.E)
-        )
-
-        ttk.Label(mainframe, text="Total Elixir").grid(column=1, row=6, sticky=tk.W)
-        self.goal_elixir = tk.IntVar(value=20000000)
-        ttk.Entry(mainframe, width=10, textvariable=self.goal_elixir).grid(
-            column=2, row=6, sticky=(tk.W, tk.E)
-        )
-
-        ttk.Label(mainframe, text="Total Dark Elixir").grid(column=1, row=7, sticky=tk.W)
-        self.goal_dark = tk.IntVar(value=0)
-        ttk.Entry(mainframe, width=10, textvariable=self.goal_dark).grid(
-            column=2, row=7, sticky=(tk.W, tk.E)
+        # --- Session length ---
+        self.max_minutes = self._number_field(
+            mainframe, f"Max run (min, 1-{MAX_SESSION_MINUTES})", 8, 90
         )
 
         # --- Controls ---
         ctrl_frame = ttk.Frame(mainframe)
-        ctrl_frame.grid(column=1, row=8, columnspan=2, pady=(15, 5), sticky=(tk.W, tk.E))
+        ctrl_frame.grid(column=1, row=9, columnspan=2, pady=(15, 5), sticky=(tk.W, tk.E))
 
         self.start_btn = ttk.Button(ctrl_frame, text="Start Farm", command=self._on_start)
         self.start_btn.pack(side=tk.LEFT, padx=(0, 10))
@@ -86,24 +71,35 @@ class BotGUI:
 
         # --- Status ---
         self.status_var = tk.StringVar(value="Idle")
-        ttk.Label(mainframe, text="Status:").grid(column=1, row=9, sticky=tk.W, pady=(10, 0))
+        ttk.Label(mainframe, text="Status:").grid(column=1, row=10, sticky=tk.W, pady=(10, 0))
         ttk.Label(mainframe, textvariable=self.status_var).grid(
-            column=2, row=9, sticky=(tk.W, tk.E), pady=(10, 0)
+            column=2, row=10, sticky=(tk.W, tk.E), pady=(10, 0)
         )
 
-        self.totals_var = tk.StringVar(value="Gold: 0 | Elixir: 0 | Dark: 0")
-        ttk.Label(mainframe, text="Totals:").grid(column=1, row=10, sticky=tk.W)
-        ttk.Label(mainframe, textvariable=self.totals_var).grid(
-            column=2, row=10, sticky=(tk.W, tk.E)
-        )
+        # --- Stats dashboard ---
+        dash = ttk.LabelFrame(mainframe, text="Session stats", padding="8 4 8 4")
+        dash.grid(column=1, row=11, columnspan=2, sticky=(tk.W, tk.E), pady=(10, 0))
+        self.stat_vars = {}
+        for i, (key, label) in enumerate([
+            ("time", "Running"),
+            ("raids", "Raids"),
+            ("damage", "Avg damage"),
+            ("gold", "Gold"),
+            ("elixir", "Elixir"),
+            ("dark", "Dark Elixir"),
+        ]):
+            ttk.Label(dash, text=label + ":").grid(column=0, row=i, sticky=tk.W)
+            var = tk.StringVar(value="-")
+            ttk.Label(dash, textvariable=var).grid(column=1, row=i, sticky=tk.W, padx=(8, 0))
+            self.stat_vars[key] = var
 
         # --- Log viewer ---
         ttk.Label(mainframe, text="Log:").grid(
-            column=1, row=11, columnspan=2, sticky=tk.W, pady=(10, 0)
+            column=1, row=12, columnspan=2, sticky=tk.W, pady=(10, 0)
         )
         log_frame = ttk.Frame(mainframe)
-        log_frame.grid(column=1, row=12, columnspan=2, sticky=(tk.N, tk.W, tk.E, tk.S), pady=(0, 5))
-        mainframe.rowconfigure(12, weight=1)
+        log_frame.grid(column=1, row=13, columnspan=2, sticky=(tk.N, tk.W, tk.E, tk.S), pady=(0, 5))
+        mainframe.rowconfigure(13, weight=1)
         mainframe.columnconfigure(2, weight=1)
 
         self.log_text = tk.Text(log_frame, height=10, wrap=tk.WORD, state="disabled")
@@ -127,15 +123,21 @@ class BotGUI:
                 self.goal_elixir.get(),
                 self.goal_dark.get(),
             )
+            minutes = self.max_minutes.get()
         except tk.TclError:
             messagebox.showerror(
-                "Invalid number", "Every threshold and goal must be a whole number."
+                "Invalid number", "Every threshold, goal and the run time must be a whole number."
+            )
+            return
+        if not 1 <= minutes <= MAX_SESSION_MINUTES:
+            messagebox.showerror(
+                "Invalid run time", f"Max run must be 1 to {MAX_SESSION_MINUTES} minutes."
             )
             return
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
         self.status_var.set("starting...")
-        self.bot.start(targets, goals)
+        self.bot.start(targets, goals, minutes)
 
     def _on_stop(self):
         self.stop_btn.config(state="disabled")
@@ -146,6 +148,18 @@ class BotGUI:
         self.log_text.insert(tk.END, text + "\n")
         self.log_text.see(tk.END)
         self.log_text.config(state="disabled")
+
+    def _show_stats(self, s: dict):
+        v = self.stat_vars
+        v["time"].set(f"{s['elapsed_min']} min")
+        v["raids"].set(
+            f"{s['raids']}  ({s['success']} ok / {s['failed']} failed)  "
+            f"skipped {s['skipped']}"
+        )
+        v["damage"].set(f"{s['avg_damage']}%")
+        v["gold"].set(f"{s['gold']:,}  ({s['gold_h']:,}/h)")
+        v["elixir"].set(f"{s['elixir']:,}  ({s['elixir_h']:,}/h)")
+        v["dark"].set(f"{s['delixir']:,}  ({s['delixir_h']:,}/h)")
 
     def _poll_queue(self):
         """Drain the bot queue every 150ms on the main thread."""
@@ -160,11 +174,7 @@ class BotGUI:
                 elif mtype == "status":
                     state = msg.get("state", "unknown")
                     self.status_var.set(state)
-                    if state == "stopped":
-                        self.start_btn.config(state="normal")
-                        self.stop_btn.config(state="disabled")
-                        self.root.deiconify()
-                    elif state == "error":
+                    if state in ("stopped", "error"):
                         self.start_btn.config(state="normal")
                         self.stop_btn.config(state="disabled")
                         self.root.deiconify()
@@ -177,13 +187,8 @@ class BotGUI:
                 elif mtype == "alert":
                     messagebox.showinfo("Bot Alert", msg.get("text", ""))
 
-                elif mtype == "totals":
-                    data = msg.get("data", {})
-                    self.totals_var.set(
-                        f"Gold: {data.get('gold', 0)} | "
-                        f"Elixir: {data.get('elixir', 0)} | "
-                        f"Dark: {data.get('delixir', 0)}"
-                    )
+                elif mtype == "stats":
+                    self._show_stats(msg.get("data", {}))
         except queue.Empty:
             pass
         finally:

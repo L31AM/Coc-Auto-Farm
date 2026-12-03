@@ -179,7 +179,7 @@ def main():
     bot = CocBot(config, window, vision, automation, msg_queue, controls=controls, waits=waits, notifier=notifier, recovery=recovery, attack=attack)
 
     splash.destroy()
-    app = BotGUI(root, bot, msg_queue)
+    BotGUI(root, bot, msg_queue)
     root.deiconify()
 
     # Emergency keyboard stop
