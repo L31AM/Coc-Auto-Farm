@@ -5,7 +5,10 @@ A **thread-safe** automation bot for Clash of Clans farming on LDPlayer. It scre
 ## Features
 
 - **Background farming**: input + capture go through ADB, so the emulator window does not need focus or visibility
-- **Button calibration**: click the 11 fixed buttons once on a screenshot (`python calibrate.py`); positions are stored as normalized coordinates and scaled to any resolution
+- **Edge spam attack**: one troop type dropped at random spots around the base edge in waves, plus up to 4 heroes (upgrading heroes are skipped) with their ability and equipment fired automatically
+- **Leave at 50%**: reads the overall damage and ends the battle at a set percentage, with fail-safes (damage stalled, time limit, unreadable damage) so a bad raid never hangs
+- **Session limit + stats**: set a max run time (up to 120 min); a dashboard shows raids, success/failed, skipped bases, average damage and loot per hour, and every raid is logged to `logs/raids.csv`
+- **Button calibration**: click the fixed buttons once on a screenshot (`python calibrate.py`); positions are stored as normalized coordinates and scaled to any resolution
 - **No retraining**: after a game update that moves buttons, just recalibrate (click the buttons again) instead of retraining YOLO
 - **YOLO + OCR for dynamic content**: base layout, Gold/Elixir/Dark Elixir values, post-battle loot are still detected per base
 - **Thread-safe GUI**: Tkinter interface communicates with the bot worker via a `queue` (no main-thread crashes)
@@ -54,7 +57,7 @@ Make sure LDPlayer is running and on your main village, then:
 python calibrate.py
 ```
 
-Click the 11 buttons in the order shown, then **Save**. This writes a `controls` section into `settings.json`. Use the **Recapture** button to grab a fresh screenshot whenever you navigate the game to another button's screen (no need to restart the tool). Recalibrate after a game update that moves buttons.
+Click the controls in the order shown (buttons, troop slot, the 4 corners of the deploy diamond, the damage-% box, and optionally up to 4 hero icons), then **Save**. See [docs/USAGE.md](docs/USAGE.md) for what each one is. This writes a `controls` section into `settings.json`. Use the **Recapture** button to grab a fresh screenshot whenever you navigate the game to another button's screen (no need to restart the tool). Recalibrate after a game update that moves buttons.
 
 ### 2. Run the bot
 
@@ -82,20 +85,32 @@ There is no window picking. The emulator is identified purely by its **ADB port*
 | Module | Purpose |
 |--------|---------|
 | `main.py` | Entry point; wires all components together |
-| `config.py` | `AppConfig` dataclass (model, ADB, class labels) |
+| `config.py` | `AppConfig` dataclass (model, ADB, class labels) and the shared `CONTROLS` list |
 | `adb.py` | `EmulatorAdb`: ADB discovery, connect, screencap, tap, resolution |
-| `calibrate.py` | Button calibration tool (click 11 buttons on a screenshot) |
+| `calibrate.py` | Calibration tool (click each control on a screenshot; saves hero icon pictures) |
+| `attack_logic.py` | Pure attack rules: edge deploy spots, damage parsing, when to leave a battle |
+| `stats.py` | Session stats for the dashboard and `logs/raids.csv` |
 | `pinpoint.py` | Pixel/button → crosshair overlay on a live screenshot |
 | `window_manager.py` | `WindowManager`: ADB-only screen capture + guest-resolution offset handling |
 | `settings.py` | `settings.json` load/save |
 | `vision.py` | `VisionManager`: YOLO detection, EasyOCR reading (lazy model load) |
-| `automation.py` | `AutomationController`: ADB tap / keyevent wrapper |
+| `automation.py` | `AutomationController`: ADB tap wrapper |
 | `bot.py` | `CocBot`: farming brain; worker thread; checks `_stop_event` |
 | `gui.py` | `BotGUI`: Tkinter interface; drains the message queue |
 | `logger.py` | `setup_logging()`: file + console logging |
 | `notify.py` | `Notifier`: best-effort ntfy.sh push notifications (errors + completion) |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full picture.
+
+## Development
+
+```bash
+pip install pytest ruff
+ruff check .
+pytest -q
+```
+
+The tests cover the pure logic (deploy spots, damage parsing, battle exit rules, stats, loot parsing). GitHub Actions runs the same on every push.
 
 ## Documentation
 
@@ -110,7 +125,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full picture.
 - **ADB only**: all screen data and taps go through ADB (`screencap` + `input tap`); there is no desktop screenshot/click mode
 - **ADB required for farming**: the fixed buttons are calibrated guest-screen coordinates with no YOLO fallback, so the bot needs the ADB connection alive
 - **Single emulator instance**: defaults to `127.0.0.1:5555` (first LDPlayer instance). Set `adb_port` for another instance.
-- **Single strategy**: goblin-based farming; other strategies not yet implemented
+- **Single strategy**: one troop type spammed around the edge, plus heroes
+- **Not for ranked play**: meant for normal (casual) multiplayer attacks only
 - **YOLO model required** for layout/treasure/loot detection
 
 ## Journey

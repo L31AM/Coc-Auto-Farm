@@ -77,8 +77,10 @@ No desktop offsets, no window focus — the emulator can stay minimized.
 
 | Item | Mechanism | Why |
 |------|-----------|-----|
-| `attack_btn_home`, `find_btn`, `nxt_btn`, `attack_btn`, `s_goblin`, `surr`, `surr_conf`, `return_home` | calibrated normalized coords | positions don't change between bases; calibrate once |
-| `gold`, `elixir`, `d_elixir`, storehouses (`golds`/`elixirs`/`d_elixirs`), post-battle labels | YOLO + OCR | positions/layout vary per base |
+| buttons, `troop`, `deploy_*` corners, `damage_*` box (see `config.CONTROLS`) | calibrated normalized coords | positions don't change between bases; calibrate once |
+| hero icons (`hero_1`..`hero_4`) | saved icon picture, found in the troop bar by template matching | the bar shifts when a hero is upgrading |
+| `gold`, `elixir`, `d_elixir`, post-battle labels, `return_home` | YOLO + OCR | positions vary per base / screen |
+| overall damage % | OCR of the calibrated `damage_*` box | number changes every second |
 
 There is **no YOLO fallback** for fixed buttons: if a `controls` entry is
 missing, `CocBot.start()` refuses to farm and tells the user to run
@@ -109,28 +111,28 @@ clicking the new spots, no YOLO retraining.
    later. A load failure becomes a normal error (log + optional notification).
 1. **Phase 1 — navigate**: `_press_button("attack_btn_home")`,
    `("find_btn")`, `("attack_btn")`, ~0.5s between taps (calibrated).
-2. **Phase 2 — search & decide**: `_scan_base_layout()` (YOLO storehouses) +
-   `_scan_treasures()` (YOLO boxes → OCR values). If resources meet targets →
-   `_initiate_attack()` (multi-wave: taps `s_goblin` and sweeps the horizontal
-   rows of every gold/elixir/dark store above the calibrated `surr` Y, then
-   re-scans and repeats the wave until `attack.drain_ratio` of the providers seen
-   at scan time are gone, `attack.time_limit` seconds elapse, or a Stop is
-   requested between waves; a started sweep always runs to completion, then
-   pauses `waits.attack_settle`), then
-   `_press_button("surr")` (opens the quit
-   dialog), `_press_button("surr_conf")` (red confirm),
-   `_scan_post_game()` (data-driven: polls every interval, keeps the max value
-   per resource and drops duplicate-row boxes, stopping when all three read
-   non-zero or the summary's Return Home is up with a readable value; else
-   best-of/0 at the timeout), add to totals, `_press_button("return_home")`.
-   Otherwise `_press_button("nxt_btn")` to skip and loop.
+2. **Phase 2 — search & decide**: `_scan_treasures()` (YOLO boxes → OCR
+   values). If resources meet targets → `_raid()`:
+   `_deploy_army()` taps the `troop` slot and drops `attack.taps` troops at
+   random spots on the calibrated base diamond (`attack_logic.edge_points`), in
+   `attack.waves` waves; `_deploy_heroes()` finds each calibrated hero icon in
+   the troop bar (`vision.find_icon`) and drops it on the edge, skipping heroes
+   that are not there; `_watch_battle()` OCRs the damage box about once a
+   second, fires the hero abilities after `attack.ability_delay`, and asks
+   `attack_logic.BattleWatch` when to leave (success at `exit_percent`, or a
+   fail-safe: stalled / time limit / unreadable). If the game ended the battle
+   itself (`return_home` visible) the surrender is skipped; otherwise
+   `_press_button("surr")` + `("surr_conf")`. Then `_scan_post_game()`
+   (data-driven loot read), the raid is recorded in `SessionStats` and
+   `logs/raids.csv`, and `_press_button("return_home")`.
+   Otherwise the base is counted as skipped and `_press_button("nxt_btn")`.
 3. **Scan-failure recovery**: if a scan gives up it raises `ScanFailed` and the
    loop restarts at Phase 1. Every failure first sends a notification with a
    screenshot of the failing screen (captured before the recovery taps). If the
    **resource** scan (`_scan_treasures`) fails
    on the *first* consecutive failure it raises `TreasureScanFailed` and the bot
    taps `surr` (the resource row is often hidden behind a dialog/battle); from
-   the second failure on, and for every base-layout failure, it taps
+   the second failure on it taps
    `retry_btn_1`, `retry_btn_2`, then `retry_btn_3` (calibrated). A
    consecutive-failure streak counter is reset by any successful scan and, at
    `recovery.scan_restart_limit`, stops the session (with a notification).
@@ -139,11 +141,11 @@ clicking the new spots, no YOLO retraining.
    separate streak; any raid with loot resets it. At
    `recovery.scan_restart_limit` empty raids in a row the bot notifies and stops,
    so a desync can't run silently all night.
-5. Stop when totals exceed goals, F12 pressed, or an error occurs.
+5. Stop when totals reach goals, the session's **Max run** minutes are up
+   (checked between raids and while searching), F12 is pressed, or an error occurs.
 
-`_scan_base_layout` retries up to `config.max_retries` then raises `ScanFailed`;
-`_scan_treasures` does the same but raises `TreasureScanFailed` (a `ScanFailed`
-subclass); `_scan_post_game` polls every `scan_post_interval` up to `scan_post_timeout`,
+`_scan_treasures` retries up to `config.max_retries` then raises
+`TreasureScanFailed` (a `ScanFailed` subclass); `_scan_post_game` polls every `scan_post_interval` up to `scan_post_timeout`,
 keeping the max value per resource and dropping boxes that overlap a row already
 read; it returns once all three are non-zero, or once `return_home` is visible
 with a readable value (otherwise the best partial, or 0 if nothing was

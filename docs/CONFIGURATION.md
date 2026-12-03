@@ -22,10 +22,12 @@ There are two configuration layers:
 YOLO class-name strings consumed by `bot.py` / `vision.py`. Change these only
 if your model was trained with different names:
 
-- Buttons (now calibrated, not YOLO): `attack_btn_home`, `find_btn`, `nxt_btn`, `attack_btn`, `s_goblin`, `surr`, `surr_conf`, `return_home`
 - Top-bar resources: `gold`, `elixir`, `d_elixir`
-- Base layout (dynamic): `elixirs`, `golds`, `d_elixirs`
-- Post-battle labels: `post_gold`, `post_elixir`, `post_d_elixir`
+- Post-battle labels: `post_gold`, `post_elixir`, `post_d_elixir`, and
+  `return_home` (used to tell that a battle has ended)
+
+The calibrated controls are listed once, in `config.CONTROLS`
+(name, description, required); `calibrate.py` and the bot both read it.
 
 ## `settings.json`
 
@@ -38,7 +40,14 @@ Created next to the app. Example:
     "find_btn":       { "x": 0.50, "y": 0.75 },
     "nxt_btn":        { "x": 0.50, "y": 0.78 },
     "attack_btn":     { "x": 0.50, "y": 0.62 },
-    "s_goblin":       { "x": 0.50, "y": 0.92 },
+    "troop":          { "x": 0.10, "y": 0.92 },
+    "deploy_top":     { "x": 0.50, "y": 0.08 },
+    "deploy_right":   { "x": 0.90, "y": 0.45 },
+    "deploy_bottom":  { "x": 0.50, "y": 0.80 },
+    "deploy_left":    { "x": 0.10, "y": 0.45 },
+    "damage_tl":      { "x": 0.88, "y": 0.70 },
+    "damage_br":      { "x": 0.97, "y": 0.75 },
+    "hero_1":         { "x": 0.30, "y": 0.92, "tpl": "templates/hero_1.png", "h": 1080 },
     "surr":           { "x": 0.50, "y": 0.80 },
     "surr_conf":      { "x": 0.50, "y": 0.70 },
     "return_home":    { "x": 0.50, "y": 0.90 }
@@ -51,7 +60,8 @@ Created next to the app. Example:
 
 | Key | Purpose |
 |-----|---------|
-| `controls` | Normalized `(x, y)` fractions for the 11 fixed buttons; written by `calibrate.py`. Missing entries block farming (must calibrate) |
+| `controls` | Normalized `(x, y)` fractions for every control in `config.CONTROLS`; written by `calibrate.py`. Missing required entries block farming. Hero entries also hold `tpl` (the icon picture) and `h` (screen height when it was taken) |
+| `attack` | Optional attack tuning (below) |
 | `waits` | Optional per-step pause/grace times in seconds. Only the keys you list are overridden; everything else uses the code defaults below |
 
 `waits` keys (defaults in parentheses). **Button waits** are the pause after a
@@ -59,10 +69,8 @@ tap: `attack_btn_home` (0.5), `find_btn` (0.5), `nxt_btn` (1.5), `attack_btn`
 (0.5), `surr` (1.0), `surr_conf` (1.0), `return_home` (0.5), `retry_btn_1`
 (0.5), `retry_btn_2` (0.5), `retry_btn_3` (0.5).
 **Scan graces** are the settle time before a scan tries again:
-`scan_base_first` (3.0), `scan_base_retry` (2.0), `scan_treasures_first` (1.0),
+`scan_treasures_first` (4.0, gives the base time to load after Find/Next),
 `scan_treasures_retry` (0.5).
-**Attack settle** is `attack_settle` (5.0) — the pause after the deploy sweep
-and before the surrender taps, giving the deploy a moment to land.
 **Post-battle loot** is data-driven instead of fixed: the bot re-reads the
 screen every `scan_post_interval` (default 0.3s), keeps the highest value seen
 per resource (dropping boxes the model tags twice for one row), and stops once
@@ -76,6 +84,27 @@ For example, to let the post-battle loot screen take longer before giving up:
 ```json
 { "waits": { "scan_post_timeout": 20 } }
 ```
+
+### `attack`
+
+Only list the keys you want to change.
+
+| Key | Default | Purpose |
+| --- | --- | --- |
+| `taps` | `200` | Total deploy taps — set it to about your army size (one tap = one troop) |
+| `waves` | `4` | The taps are split into this many waves |
+| `wave_gap` | `1.0` | Seconds between waves |
+| `ability_delay` | `8.0` | Seconds after the heroes land before their ability / equipment is fired |
+| `hero_match` | `0.8` | 0–1: how closely a troop-bar icon must match its saved picture. Lower it if a hero that is available is reported as skipped |
+| `exit_percent` | `50` | Leave the battle as soon as overall damage reaches this |
+| `stall_seconds` | `15.0` | Fail-safe: leave if damage has not gone up for this long |
+| `time_limit` | `120.0` | Fail-safe: leave after this many seconds of watching |
+| `ocr_fail_limit` | `10` | Fail-safe: leave after this many unreadable damage readings in a row |
+| `watch_interval` | `1.0` | Seconds between damage readings |
+
+If more taps are sent than there are troops, the game moves the selection to
+the next slot, so a hero may be placed early by a deploy tap; keep `taps` close
+to your army size.
 
 ### `notifications`
 
@@ -118,7 +147,7 @@ Controls how the bot recovers when a scan cannot find the gold/elixir labels it
 needs (usually a screen that was still loading). Instead of ending the session,
 it backs out and starts the raid loop over. On the **first** consecutive
 *resource*-scan failure it taps `surr` (the values are often hidden behind a
-dialog or a lingering battle); after that, and for base-layout failures, it taps
+dialog or a lingering battle); after that it taps
 the calibrated retry spots (`retry_btn_1`, `retry_btn_2`, then `retry_btn_3`, one
 tap each — set them in `calibrate.py`).
 

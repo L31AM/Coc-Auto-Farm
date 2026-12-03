@@ -60,3 +60,4 @@ Thumbs.db
 archive/
 backup/
 *.bak
+templates/

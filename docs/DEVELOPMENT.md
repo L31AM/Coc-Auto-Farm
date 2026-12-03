@@ -15,7 +15,10 @@ Dataclass of tuning knobs.
 | `adb_host` | `str` | `"127.0.0.1"` |
 | `adb_port` | `int` | `5555` |
 | `adb_path` | `str` | `""` |
-| label constants (`ATTACK_BTN_HOME`, `FIND_BTN`, `ATTACK_BTN`, `GOLD`, `ELIXIR`, `D_ELIXIR`, `S_GOBLIN`, `ELIXIRS`, `NXT_BTN`, `GOLDS`, `D_ELIXIRS`, `SURR_BTN`, `SURR_CONF`, `POST_GOLD`, `POST_ELIXIR`, `POST_D_ELIXIR`, `RETURN_HOME`) | `str` | class-name strings |
+| control / label constants (`ATTACK_BTN_HOME`, `FIND_BTN`, `NXT_BTN`, `ATTACK_BTN`, `TROOP`, `SURR_BTN`, `SURR_CONF`, `RETURN_HOME`, `RETRY_BTN_1..3`, `GOLD`, `ELIXIR`, `D_ELIXIR`, `POST_GOLD`, `POST_ELIXIR`, `POST_D_ELIXIR`) | `str` | control / class-name strings |
+
+Module level: `CONTROLS` (name, description, required) — the one list of
+calibrated controls; `REQUIRED_CONTROLS`; `DEPLOY_CORNERS`, `DAMAGE_BOX`, `HEROES`.
 
 ### `adb.py`
 
@@ -31,7 +34,6 @@ class EmulatorAdb:
     def resolution(self) -> tuple[int, int]   # (width, height) guest pixels
     def screencap(self) -> np.ndarray | None  # BGR frame, None on failure
     def tap(self, x: int, y: int) -> bool     # guest pixel tap
-    def keyevent(self, keycode: int) -> bool
 ```
 
 Internals: `_run(args, timeout)` (subprocess, `CREATE_NO_WINDOW`),
@@ -41,7 +43,6 @@ Internals: `_run(args, timeout)` (subprocess, `CREATE_NO_WINDOW`),
 
 ```python
 def __init__(self, adb)      # EmulatorAdb required; ADB-only (no desktop mode)
-def focus_window(self)       # no-op (background mode needs no window activation)
 def get_rect(self)           # fills win_left/top/width/height from guest resolution
 def capture_window(self) -> np.ndarray  # BGR frame via adb.screencap()
 ```
@@ -53,7 +54,6 @@ Attributes: `win_left`, `win_top`, `win_width`, `win_height`, `.adb`.
 ```python
 def __init__(self, adb)      # EmulatorAdb required; ADB-only
 def click(self, x, y=None)   # adb.tap(); single (x, y) tuple OK
-def send_key(self, key)      # adb keyevent map (back/home/enter/space/escape)
 ```
 
 ### `vision.py` — `VisionManager`
@@ -61,7 +61,6 @@ def send_key(self, key)      # adb keyevent map (back/home/enter/space/escape)
 ```python
 def __init__(self, config)
 def load(self)                     # lazy YOLO + EasyOCR
-def detect(self, frame, class_names, conf=None) -> dict[str, list[tuple]]     # centers
 def detect_with_details(self, frame, class_names, conf=None) -> dict[str, list[dict]]
     # items: {"center": (cx, cy), "bbox": (x1, y1, x2, y2)}
 def read_number(self, frame, bbox) -> str
@@ -69,7 +68,10 @@ def read_number(self, frame, bbox) -> str
     # value as a plain integer string: separators stripped ("1,234,567" ->
     # "1234567") and K/M/B abbreviations expanded ("1.2M" -> "1200000");
     # "0" if nothing readable. Raw OCR text is logged at DEBUG.
-def parse_loot_number(text) -> str   # module-level: the parsing above (pure, testable)
+def read_text(self, frame, bbox, allowlist) -> str   # raw OCR text of a region
+def parse_loot_number(text) -> str   # module-level: the parsing above; reads > 100M -> "0"
+def find_icon(frame, template, y_from, threshold=0.8) -> (x, y) | None
+    # module-level: template-match a hero icon below y_from (the troop bar)
 ```
 
 All coordinates are frame-relative (guest pixels in ADB mode).
@@ -81,8 +83,8 @@ class ScanFailed(RuntimeError)   # raised when a scan can't read its labels
 class TreasureScanFailed(ScanFailed)   # subclass raised by _scan_treasures only
 def __init__(self, config, window_manager, vision_manager,
              automation_controller, msg_queue, controls=None, waits=None,
-             notifier=None, recovery=None)
-def start(self, targets, goals)   # spawns worker; refuses if controls missing
+             notifier=None, recovery=None, attack=None)
+def start(self, targets, goals, max_minutes=90)   # refuses if REQUIRED_CONTROLS missing
 def stop(self)                    # sets _stop_event (F12 points here)
 def is_running(self) -> bool
 # internals:
@@ -91,25 +93,39 @@ def _notify(title, message, success=False)  # push via notifier (skips capture i
 def _press_button(self, name, wait_after=None)   # None -> self.waits[name]
 def _button_coords(self, name) -> (x, y)   # normalized * guest resolution
 def _scan_treasures(self) -> dict[str, str]
-def _scan_base_layout(self) -> dict[str, list[tuple]]
 def _scan_post_game(self) -> dict[str, str]
 def _dump_post_frame(self, frame, poll)   # diagnostic only; needs COC_POST_DEBUG
-def _provider_counts(self, base) -> dict  # stores per class (gold/elixir/dark)
-def _count_providers_now(self) -> int | None  # one-shot, stop-ignoring
-def _attack_rows(self, base) -> list      # sweep rows (guest y) above surr
-def _sweep_rows(self, rows) -> int        # deploy one wave, return tap count
-def _drain_summary(self, drains) -> str   # per-raid % + average line
-def _initiate_attack(self, base: dict) -> float | None   # %drained of the raid
-def _farm_loop(self, targets, goals)
+def _deploy_army(self) -> int             # troop slot + edge taps in waves
+def _load_hero_templates(self) -> dict    # {hero: (icon image, calib height)}
+def _deploy_heroes(self, templates) -> list   # [(hero, icon_xy)] actually deployed
+def _use_abilities(self, deployed)        # tap each deployed hero's icon again
+def _watch_battle(self, deployed, heroes_at) -> (result, best_damage)
+def _raid(self, templates) -> (result, damage, ended_by_game)
+def _farm_loop(self, targets, goals, max_minutes)
 ```
 
-`msg_queue` receives `{"type": "log"|"alert"|"status"|"totals", ...}` dicts.
+### `attack_logic.py` (pure, unit-tested)
+
+```python
+edge_points(corners, n, rng, max_y=None) -> list[(x, y)]   # random spots on the diamond
+parse_percent(text) -> int | None                          # "53%" -> 53, "539" -> 53
+class BattleWatch: update(percent_or_None, now) -> None | SUCCESS | STALLED | TIMEOUT | OCR_FAIL
+```
+
+### `stats.py`
+
+```python
+class SessionStats: record_skip(), record_raid(result, damage, gold, elixir, dark, seconds),
+                    totals, summary(now) -> dict for the dashboard
+append_raid_csv(path, row)   # logs/raids.csv, header on first write
+```
+
+`msg_queue` receives `{"type": "log"|"alert"|"status"|"stats", ...}` dicts.
 `controls` maps button name → `{"x": fraction, "y": fraction}`.
 `waits` overrides `DEFAULT_WAITS` (module-level dict) — merge is
 `{**DEFAULT_WAITS, **waits}` with each value clamped to `>= 0`, so unknown or
 missing keys fall back to code defaults. Keys are the button names plus
-`scan_base_first/retry`, `scan_treasures_first/retry`, `attack_settle`,
-`attack_wave_settle`, plus
+`scan_treasures_first/retry`, plus
 `scan_post_interval` and `scan_post_timeout` for the data-driven post-battle
 read: `_scan_post_game` polls every interval at a slightly reduced confidence
 (a missed Dark Elixir box is common), keeps the max value per resource, ignores
@@ -121,45 +137,23 @@ as 0. Point the `COC_POST_DEBUG` environment variable at a directory to make
 `_scan_post_game` save every poll frame there as a full-res PNG (diagnostic
 only; off by default).
 
-`_initiate_attack` deploys goblin **waves** until the base is drained. It counts
-the resource providers (gold/elixir/dark stores) seen at scan time via
-`_provider_counts`, then loops: `_attack_rows` (rows from all three classes, kept
-`_ATTACK_ROW_MARGIN` above the surr Y and merged within `_ATTACK_ROW_TOLERANCE`)
-→ tap `s_goblin` → `_sweep_rows` → sleep `waits.attack_wave_settle` →
-`_scan_base_layout()` again → if at least `attack.drain_ratio` (default 0.8) of
-the providers are gone, stop; else deploy another wave. The loop also stops after
-`attack.time_limit` seconds (default 90, measured from the first sweep), on a
-Stop between waves, or if a re-scan raises `ScanFailed` (then it surrenders
-gracefully). A Stop is honored before the first deploy and between waves but
-never mid-sweep, so a started sweep always completes; `_sweep_rows` logs
-`attack sweep done: …`. A failed deploy tap logs the coordinate and propagates
-(aborting the session). After the loop it sleeps `waits.attack_settle` (default
-5.0) via `_sleep` before the caller surrenders. `attack` overrides
-`DEFAULT_ATTACK` (module-level dict) like `recovery`.
+`attack` overrides `DEFAULT_ATTACK` (module-level dict) like `recovery`; see
+`docs/CONFIGURATION.md` for every key. The battle exit rules live in
+`attack_logic.BattleWatch` so they can be tested without an emulator; the bot
+only feeds it one OCR reading per `attack.watch_interval`. A battle the game
+ends by itself is detected by the YOLO `return_home` label, and then the
+surrender taps are skipped.
 
-Before that final settle, `_initiate_attack` takes one **pre-surrender reading**
-via `_count_providers_now` (single capture, no retries, **no stop check**, so a
-manually-stopped raid still reads the live screen) and logs
-`drain at surrender: providers R/N remaining (D% drained)` — falling back to the
-last known count (`, last known`) if the capture fails. It then **returns** the
-drained fraction (`0.0–1.0`) or `None` when no providers were detected. A hard
-error raises earlier and skips this entirely, so an aborted raid is not recorded.
-
-`_farm_loop` keeps `raid_drains` and, in its `finally` (so it runs on goals-met,
-error, **and** manual stop), logs `_drain_summary` — e.g. `drain per raid: 73%,
-91%, 80% | average 81% over 3 raid(s)` (`none completed` if there were no raids).
-The same average is appended to the completion notification and to **every error
-push** (generic failures, the stopped `RuntimeError`, the scan give-up, and the
-0-loot stop) via `_drain_average`. A raid is only added to `raid_drains` after its
-post-battle read succeeds, so an error mid-raid is excluded and every error push
-reports the average of the **previous fully-completed** raids only. Transient
-scan failures that recover do not carry the average; only the final, stopping one.
+`_farm_loop` keeps a `SessionStats`; every raid whose loot read finished is
+recorded and appended to `logs/raids.csv`, and a `{"type": "stats"}` message
+updates the GUI dashboard after each raid and each skipped base. The `finally`
+block logs the session summary on goals-met, time limit, error **and** manual
+stop.
 
 `recovery` overrides `DEFAULT_RECOVERY` (module-level dict) the same way, with
-the single key `scan_restart_limit` (default 3). `_scan_base_layout` raises
-`ScanFailed` and `_scan_treasures` raises `TreasureScanFailed` (a `ScanFailed`
-subclass) when they exhaust their retries. `_farm_loop` warms up the models
-(`vision.load()`) before the first raid, then wraps only those two scan calls in
+the single key `scan_restart_limit` (default 3). `_scan_treasures` raises
+`TreasureScanFailed` (a `ScanFailed` subclass) when it exhausts its retries. `_farm_loop` warms up the models
+(`vision.load()`) before the first raid, then wraps the scan call in
 `except ScanFailed`. Every failure first calls `_notify` with a screenshot of the
 failing screen (`_capture_screenshot` runs before the recovery taps below, so the
 image is the pre-recovery screen); the terminal one adds " (stopping)". The
@@ -239,7 +233,7 @@ class Calibrator:
     def undo(self); def clear_selected(self); def clear_all(self); def save(self)
 ```
 
-Saves `settings["controls"] = {name: {"x", "y"}}` normalized to 5 decimals.
+Saves `settings["controls"] = {name: {"x", "y"}}` normalized to 5 decimals; hero rows also get `"tpl"` (picture saved under `templates/`) and `"h"` (screen height).
 
 ### `main.py`
 
@@ -255,12 +249,13 @@ and no pre-`tk.Tk()` enumeration stage.
 
 ## Extending the bot
 
-- **New strategy** (e.g. dragons): add a method next to `_initiate_attack`
-  that consumes the `_scan_base_layout()` dict; swap it in `_farm_loop`.
-- **New fixed button**: add the key to `config.py` (optional), to
-  `calibrate.BUTTONS` (so the UI calibrates it), and to the required list in
-  `CocBot.start()`; call `_press_button(name)`.
-- **Humanization**: extend `AutomationController.click` (jitter, dwell times).
+- **New strategy**: add a method next to `_raid` / `_deploy_army` and call it
+  from `_farm_loop`.
+- **New calibrated control**: add one line to `config.CONTROLS` (the calibration
+  UI and the bot's required-controls check both read it); call
+  `_press_button(name)` or `_button_coords(name)`.
+- **Input timing**: tap timing and button waits are fixed on purpose and are
+  not an extension point — see [DO_NOT_TOUCH.md](DO_NOT_TOUCH.md).
 - **Different emulator**: point `adb_host`/`adb_port` at its ADB server (works
   with any emulator exposing an ADB port — no desktop window involved).
 - **New game screen to read**: add a `_scan_*` helper around
@@ -268,8 +263,18 @@ and no pre-`tk.Tk()` enumeration stage.
 
 ## Testing
 
-No formal test framework is wired in; verification is done with the bundled
-helper scripts / one-liners:
+Unit tests (pytest) cover the pure logic: `attack_logic`, `stats`, loot
+parsing and `_iou`. They need only `numpy`, `opencv-python-headless`, `pytest`;
+GitHub Actions (`.github/workflows/ci.yml`) runs `ruff check .` and `pytest`
+on every push.
+
+```bash
+pip install pytest ruff
+ruff check .
+pytest -q
+```
+
+Manual checks that need the emulator:
 
 ```bash
 python -m py_compile *.py                       # syntax check all modules
@@ -278,8 +283,6 @@ python calibrate.py                             # UI + round-trip to settings.js
 # ADB smoke (read-only):
 python -c "from adb import EmulatorAdb; a=EmulatorAdb(); print(a.connect(), a.resolution(), a.screencap().shape)"
 
-# Unit-ish checks (no emulator needed):
-python -c "from unittest import mock; from config import AppConfig; from bot import CocBot; ..."
 ```
 
 Run `main.py` and watch `logs/bot.log` for a full manual test.

@@ -19,13 +19,13 @@ Check, in order:
 
 ## "Run calibrate.py first" when pressing Start
 
-`settings.json` has no `controls` entry for one of the 11 buttons. Fix:
+`settings.json` has no `controls` entry for one of the required controls. Fix:
 
 ```
 python calibrate.py
 ```
 
-Set all 11 buttons, Save, relaunch `main.py`.
+Set every required control (heroes are optional), Save, relaunch `main.py`.
 
 ## "Could not find [class] after X attempts"
 
@@ -42,7 +42,7 @@ happens `recovery.scan_restart_limit` times **in a row** (default 3) the bot
 stops (the last notification says "stopping"). To make it more tolerant:
 
 - Raise `recovery.scan_restart_limit` in `settings.json`.
-- Slow the scans down with `waits.scan_base_first` / `scan_treasures_first`.
+- Slow the scans down with `waits.scan_treasures_first`.
 - Lower `config.conf` (e.g. 0.4) if boxes exist but are being thresholded out.
 - Check `logs/bot.log` for what phase it was in.
 - Confirm the model `models/best.pt` includes that class name (see labels in
@@ -106,3 +106,16 @@ If the hotkey fails (permission or locked keyboard on the host), the warning is
 logged. The GUI stays visible while farming, so the **Stop Farm** button is
 always available as a fallback. To restore F12, try running the terminal as
 Administrator so the `keyboard` library can register global hotkeys.
+## A hero that is available is reported as "skipped"
+
+The log says `hero_N: not in the troop bar (upgrading?), skipped` although the
+hero is ready. The saved icon picture no longer matches (a new skin, a game
+update, or it was clicked off-centre). Fix: run `calibrate.py`, click the
+hero's row, Recapture on the battle screen, click the centre of its icon, Save.
+If it still misses, lower `attack.hero_match` (e.g. `0.7`).
+
+## The battle always ends as "ocr_fail" or "stalled" at 0%
+
+The damage box is in the wrong place, so the number can't be read. Use
+`python pinpoint.py --button damage_tl` (and `damage_br`) to see where the box
+corners are, then recalibrate them tightly around the overall-damage number.

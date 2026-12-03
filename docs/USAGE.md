@@ -27,9 +27,18 @@ python calibrate.py
    - **Find Match** (green button)
    - **Next base** (on the search screen)
    - **Attack** (confirm match)
-   - **Goblin troop** (bottom troop bar)
-   - **Surrender button** (in battle, bottom-left)
-   - **Surrender confirm** (red button on the quit dialog)
+   - **Army troop slot** (bottom troop bar — your single troop type)
+   - **Deploy edge: top / right / bottom / left corner** — the four corners of
+     the diamond the troops are spread along. Click just outside the base's
+     outer buildings; put the **bottom** corner above the troop bar.
+   - **Damage %: top-left / bottom-right** — two corners of a box around the
+     *overall damage* number in battle (bottom-right of the screen).
+   - **Hero 1–4 icons** (optional) — click the centre of each hero icon in the
+     troop bar while every hero is available. A small picture of each icon is
+     saved to `templates/`; in battle the bot searches the bar for it, so a
+     hero that is upgrading is simply skipped. Leave unused rows unset.
+   - **Surrender / End Battle button** (in battle, bottom-left)
+   - **Surrender confirm** (on the quit dialog)
    - **Return Home** (post-battle screen)
    - **Retry spot 1/2/3** (the three taps made when a resource scan fails)
 4. `Undo` / `Clear selected` / `Clear all` are available if you mis-click.
@@ -45,10 +54,9 @@ the other buttons keep their saved positions. `Undo` reverses the last click,
 and `Clear selected` unsets only the currently selected button.
 
 > Note: if you calibrated with an older version of this project, your
-> `settings.json` will be missing buttons that were once YOLO-detected
-> (`nxt_btn`, `s_goblin`, `surr`). The bot refuses to farm
-> ("Run calibrate.py first") until you calibrate once more with the current
-> version.
+> `settings.json` is missing the newer controls (`troop`, the four
+> `deploy_*` corners and the two `damage_*` corners). The bot refuses to farm
+> ("Run calibrate.py first") until you calibrate those.
 
 > Tip: calibrate while on the exact screens the bot will click, i.e. have the
 > main village up (for Attack + Find Match), then the attack screen (Attack),
@@ -82,6 +90,8 @@ connection fails. There is no window picking.
 |---------|-------------|
 | Thresholds (Gold / Elixir / Dark Elixir) | Minimum resources on a base before attacking |
 | Goals (Gold / Elixir / Dark Elixir) | Total farmed before the bot stops and alerts you |
+| Max run (min) | Session length, 1–120 minutes (default 90). The bot stops on its own when it is up |
+| Session stats | Run time, raids (ok / failed), skipped bases, average damage, loot totals and loot per hour |
 | **Start** | Begin farming (blocked with an alert if buttons are uncalibrated) |
 | **Stop** | Graceful stop against the current phase |
 | Log viewer | Live messages from the worker |
@@ -98,15 +108,19 @@ bot keeps running either way. The status line shows
 - Opens the attack flow (Attack button → Find Match → Attack).
 - Loads its YOLO/OCR models up front when you press **Start** (the status shows
   `loading` first, so the first raid is not slowed down).
-- Scans each base's visible resources; attacks (goblins) when your thresholds
+- Scans each base's visible resources; attacks when your thresholds
   are met, otherwise clicks **Next**.
-- Attacks in **waves**: each wave sweeps every gold/elixir/dark store row, then
-  re-scans the base and compares the number of resource providers left with the
-  number seen at scan time. It keeps deploying waves until at least
-  `attack.drain_ratio` (default **80%**) of the providers are gone, or
-  `attack.time_limit` seconds (default **90**, i.e. 1.5 min, counted from the
-  first sweep) have passed — whichever comes first. Only then does it surrender
-  and read the loot.
+- Attacks with **one troop type** spammed around the base: it taps the troop
+  slot, then drops troops at random spots along the calibrated diamond edge
+  (spread around all four sides), in `attack.waves` waves. Then it drops each
+  available **hero** on the edge and, `attack.ability_delay` seconds later,
+  taps each hero again to fire its **ability and equipment**.
+- Watches the **overall damage** (OCR, about once a second) and leaves the
+  battle as soon as it reaches `attack.exit_percent` (default **50%**).
+  Fail-safes end the battle anyway (recorded as *failed*) when:
+  damage has not gone up for `stall_seconds` (15), the battle has lasted
+  `time_limit` seconds (120), the damage could not be read
+  `ocr_fail_limit` times in a row (10), or the game ended the battle itself.
 - If a scan can't read the gold/elixir labels (usually a screen still loading),
   backs out and restarts the raid loop instead of ending the session. The first
   consecutive *resource*-scan failure taps `surr` (the values are often hidden
@@ -118,7 +132,10 @@ bot keeps running either way. The status line shows
 - Reads the post-battle loot into the running totals, then returns home. If
   `recovery.scan_restart_limit` raids in a row all collect 0 loot (usually a
   missed surrender), it notifies and stops so a desync can't run silently.
-- Stops when goals are met, F12 is pressed, or an error is reported.
+- Every finished raid is added to the **Session stats** panel and appended to
+  `logs/raids.csv` (time, result, damage, loot, seconds).
+- Stops when goals are met, the **Max run** time is up, F12 is pressed, or an
+  error is reported.
 
 ## Tuning timings
 
@@ -127,24 +144,16 @@ list the ones you want to change; the rest keep their defaults. Useful when your
 emulator is slow and a step fires before the screen is ready:
 
 ```json
-{ "waits": { "surr_conf": 1.0, "return_home": 1.5, "attack_settle": 6.0 } }
+{ "waits": { "surr_conf": 1.0, "return_home": 1.5, "scan_treasures_first": 5.0 } }
 ```
 
-Each deploy wave always sweeps every provider row once it starts, then pauses
-`attack_wave_settle` (default 5.0) before re-scanning, so if your troops need
-longer to damage the stores raise `attack_wave_settle`; `attack_settle` (default
-5.0) is the final pause before surrendering. A mid-attack Stop is honored before
-the first deploy and between waves, never mid-sweep.
-
-The wave loop itself is tuned under `attack` (not `waits`):
+The attack is tuned under `attack` (not `waits`); list only what you change:
 
 ```json
-{ "attack": { "drain_ratio": 0.8, "time_limit": 90 } }
+{ "attack": { "taps": 200, "waves": 4, "exit_percent": 50, "ability_delay": 8 } }
 ```
 
-`drain_ratio` is the fraction of providers that must be gone before it stops
-attacking (0.8 = 80%); `time_limit` is the hard cap in seconds (there is no wave
-cap, so the clock is the guaranteed stop).
+See `docs/CONFIGURATION.md` for every `attack` key.
 
 The post-battle loot read is **data-driven**: instead of a fixed pause it
 re-reads the screen every `scan_post_interval` (default 0.3s) and keeps the
@@ -162,14 +171,9 @@ The raw OCR text behind each number is written to `logs/bot.log` at DEBUG level,
 so if a total ever looks wrong you can compare the logged values against the
 in-game loot screen.
 
-Each wave logs the provider count (`providers at scan: 15 (gold 9 / elixir 5 /
-dark 1)`), and just before it surrenders the bot takes a final reading:
-`drain at surrender: providers 3/15 remaining (80% drained)`. At the end of the
-session — goals met, an error, **or** a manual stop — it logs every raid's
-result, e.g. `drain per raid: 73%, 91%, 80% | average 81% over 3 raid(s)`. The
-average is also included in the completion notification. If a raid errors out it
-is **not** counted: error notifications report the average of the **previous
-fully-completed** raids, so you still get a picture of the session so far.
+During a battle the log shows each new damage reading (`damage 37%`) and the
+result (`battle over: success at 52% damage`). At the end of a session the
+summary line gives raids, ok/failed, skipped bases, average damage and loot.
 
 Each tap line in the log shows the wait that followed it, e.g.
 `tap surr_conf at (987, 603) [0.617, 0.670] wait 1.0s`. The full per-step
@@ -192,7 +196,7 @@ know if something fails while you are away. It is **off by default**.
 
 3. Start the bot. You will get a push when:
    - the farm loop hits an **error** (the emulator screen is attached),
-   - a session **completes** its goals (current totals + average drain attached),
+   - a session **completes** its goals or its **Max run** time (session summary attached),
    - the bot **refuses to start** because buttons are not calibrated.
 
 Errors and completion attach a screenshot saved to `logs/error_<timestamp>.jpg`
@@ -205,7 +209,7 @@ written to `logs/bot.log`. See `docs/CONFIGURATION.md` for the full key list.
 ## Useful commands
 
 ```bash
-python calibrate.py         # (re)calibrate the 11 buttons
+python calibrate.py         # (re)calibrate the buttons
 python pinpoint.py 986 603          # crosshair over guest-pixel (986, 603)
 python pinpoint.py --button surr_conf   # crosshair over a calibrated button's spot
 python main.py              # run the GUI bot
