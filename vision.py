@@ -220,19 +220,21 @@ class VisionManager:
         return " ".join(str(part) for part in ocr_result) if ocr_result else ""
 
 
-def find_icon(frame, template, y_from, threshold=0.8):
+def find_icon(frame, template, y_from, threshold=0.7):
     """
-    Look for ``template`` (a small BGR picture) in the part of ``frame`` below
-    ``y_from`` (the troop bar). Returns the (x, y) centre of the best match, or
-    None if nothing scores at least ``threshold`` (e.g. the hero is upgrading
-    and not in the bar).
+    Look for ``template`` (a small picture, same colour format as ``frame``)
+    in the part of ``frame`` below ``y_from`` (the troop bar).
+
+    Returns ``((x, y), score)``: the centre of the best match and its score
+    (0..1), or ``(None, score)`` when the best score is below ``threshold``
+    (e.g. the hero is upgrading and not in the bar).
     """
     strip = frame[max(0, int(y_from)):, :]
     th, tw = template.shape[:2]
     if strip.shape[0] < th or strip.shape[1] < tw:
-        return None
+        return None, 0.0
     scores = cv2.matchTemplate(strip, template, cv2.TM_CCOEFF_NORMED)
     _, best, _, (x, y) = cv2.minMaxLoc(scores)
     if best < threshold:
-        return None
-    return (x + tw // 2, int(y_from) + y + th // 2)
+        return None, float(best)
+    return (x + tw // 2, int(y_from) + y + th // 2), float(best)

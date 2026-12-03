@@ -13,12 +13,11 @@ class AppConfig:
     # are guest pixels; no window focus/visibility is required.
     adb_host: str = "127.0.0.1"
     adb_port: int = 5555
-    adb_path: str = ""  # empty = auto-detect (PATH / platform-tools / LDPlayer)
+    adb_path: str = ""  # empty = auto-detect (PATH / platform-tools / BlueStacks / LDPlayer)
 
     # Calibrated control names (see CONTROLS below)
     ATTACK_BTN_HOME: str = "attack_btn_home"
     FIND_BTN: str = "find_btn"
-    NXT_BTN: str = "nxt_btn"
     ATTACK_BTN: str = "attack_btn"
     TROOP: str = "troop"
     SURR_BTN: str = "surr"
@@ -27,6 +26,8 @@ class AppConfig:
     RETRY_BTN_1: str = "retry_btn_1"
     RETRY_BTN_2: str = "retry_btn_2"
     RETRY_BTN_3: str = "retry_btn_3"
+    POPUP_BTN: str = "popup_btn"
+    POPUP_SPAM: str = "popup_spam"
 
     # YOLO class labels: resource text on the search screen
     GOLD: str = "gold"
@@ -56,7 +57,6 @@ HEROES = ["hero_1", "hero_2", "hero_3", "hero_4"]
 CONTROLS = [
     ("attack_btn_home", "Attack button  (village, bottom right)", True),
     ("find_btn", "Find Match  (green button)", True),
-    ("nxt_btn", "Next base  (on the search screen)", True),
     ("attack_btn", "Attack  (confirm the battle)", True),
     ("troop", "Army troop slot  (bottom bar, the single troop)", True),
     ("deploy_top", "Deploy edge: TOP corner of the base diamond", True),
@@ -65,7 +65,7 @@ CONTROLS = [
     ("deploy_left", "Deploy edge: LEFT corner of the base diamond", True),
     ("damage_tl", "Damage %: TOP-LEFT of the overall-damage number", True),
     ("damage_br", "Damage %: BOTTOM-RIGHT of the overall-damage number", True),
-    ("hero_1", "Hero 1 icon  (optional, centre of the icon)", False),
+    ("hero_1", "Hero 1 icon  (optional; IN BATTLE, before deploying, centre of the icon)", False),
     ("hero_2", "Hero 2 icon  (optional)", False),
     ("hero_3", "Hero 3 icon  (optional)", False),
     ("hero_4", "Hero 4 icon  (optional)", False),
@@ -75,6 +75,8 @@ CONTROLS = [
     ("retry_btn_1", "Retry spot 1  (tap 1 of 3 when a scan fails)", True),
     ("retry_btn_2", "Retry spot 2  (tap 2 of 3 when a scan fails)", True),
     ("retry_btn_3", "Retry spot 3  (tap 3 of 3 when a scan fails)", True),
+    ("popup_btn", "Popup button  (optional; e.g. the daily chest's Open / Claim)", False),
+    ("popup_spam", "Popup spam spot  (optional; empty spot tapped several times to click through rewards)", False),
 ]
 
 REQUIRED_CONTROLS = [name for name, _, required in CONTROLS if required]

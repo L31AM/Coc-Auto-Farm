@@ -70,7 +70,7 @@ def read_number(self, frame, bbox) -> str
     # "0" if nothing readable. Raw OCR text is logged at DEBUG.
 def read_text(self, frame, bbox, allowlist) -> str   # raw OCR text of a region
 def parse_loot_number(text) -> str   # module-level: the parsing above; reads > 100M -> "0"
-def find_icon(frame, template, y_from, threshold=0.8) -> (x, y) | None
+def find_icon(frame, template, y_from, threshold=0.7) -> ((x, y) | None, score)
     # module-level: template-match a hero icon below y_from (the troop bar)
 ```
 
@@ -146,7 +146,7 @@ surrender taps are skipped.
 
 `_farm_loop` keeps a `SessionStats`; every raid whose loot read finished is
 recorded and appended to `logs/raids.csv`, and a `{"type": "stats"}` message
-updates the GUI dashboard after each raid and each skipped base. The `finally`
+updates the GUI dashboard after each raid. The `finally`
 block logs the session summary on goals-met, time limit, error **and** manual
 stop.
 

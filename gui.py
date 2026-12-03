@@ -37,13 +37,13 @@ class BotGUI:
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
 
-        # --- Thresholds (what to look for) ---
-        ttk.Label(mainframe, text="--- Thresholds (attack if above) ---").grid(
+        # --- Army (every base found is attacked; there are no thresholds) ---
+        ttk.Label(mainframe, text="--- Army ---").grid(
             column=1, row=0, columnspan=2, sticky=tk.W, pady=(0, 5)
         )
-        self.min_gold = self._number_field(mainframe, "Min Gold", 1, 500000)
-        self.min_elixir = self._number_field(mainframe, "Min Elixir", 2, 500000)
-        self.min_dark = self._number_field(mainframe, "Min Dark Elixir", 3, 0)
+        self.troops = self._number_field(
+            mainframe, "Troops to deploy", 1, int(self.bot.attack["taps"])
+        )
 
         # --- Goals (stop when totals reach) ---
         ttk.Label(mainframe, text="--- Goals (stop farm when reached) ---").grid(
@@ -113,11 +113,7 @@ class BotGUI:
 
     def _on_start(self):
         try:
-            targets = (
-                self.min_gold.get(),
-                self.min_elixir.get(),
-                self.min_dark.get(),
-            )
+            troops = self.troops.get()
             goals = (
                 self.goal_gold.get(),
                 self.goal_elixir.get(),
@@ -126,7 +122,7 @@ class BotGUI:
             minutes = self.max_minutes.get()
         except tk.TclError:
             messagebox.showerror(
-                "Invalid number", "Every threshold, goal and the run time must be a whole number."
+                "Invalid number", "Troops, every goal and the run time must be whole numbers."
             )
             return
         if not 1 <= minutes <= MAX_SESSION_MINUTES:
@@ -134,10 +130,13 @@ class BotGUI:
                 "Invalid run time", f"Max run must be 1 to {MAX_SESSION_MINUTES} minutes."
             )
             return
+        if troops < 1:
+            messagebox.showerror("Invalid troops", "Troops to deploy must be at least 1.")
+            return
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
         self.status_var.set("starting...")
-        self.bot.start(targets, goals, minutes)
+        self.bot.start(goals, minutes, troops)
 
     def _on_stop(self):
         self.stop_btn.config(state="disabled")
@@ -153,8 +152,7 @@ class BotGUI:
         v = self.stat_vars
         v["time"].set(f"{s['elapsed_min']} min")
         v["raids"].set(
-            f"{s['raids']}  ({s['success']} ok / {s['failed']} failed)  "
-            f"skipped {s['skipped']}"
+            f"{s['raids']}  ({s['success']} ok / {s['failed']} failed)"
         )
         v["damage"].set(f"{s['avg_damage']}%")
         v["gold"].set(f"{s['gold']:,}  ({s['gold_h']:,}/h)")

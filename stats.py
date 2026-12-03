@@ -13,10 +13,6 @@ class SessionStats:
     def __init__(self, start):
         self.start = start
         self.raids = []  # one dict per finished raid
-        self.skipped = 0
-
-    def record_skip(self):
-        self.skipped += 1
 
     def record_raid(self, result, damage, gold, elixir, dark, seconds):
         row = {
@@ -54,7 +50,6 @@ class SessionStats:
             "raids": len(self.raids),
             "success": wins,
             "failed": len(self.raids) - wins,
-            "skipped": self.skipped,
             "avg_damage": round(sum(damages) / len(damages)) if damages else 0,
             "elapsed_min": int(elapsed // 60),
             **totals,

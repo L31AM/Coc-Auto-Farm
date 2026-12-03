@@ -72,6 +72,16 @@ def _find_msi_adb():
     return None
 
 
+def _find_bluestacks_adb():
+    """BlueStacks 5's bundled HD-Adb.exe (normal, non-MSI install)."""
+    for drive in "CDEF":
+        for folder in ("Program Files", "Program Files (x86)"):
+            path = os.path.join(drive + ":" + os.sep, folder, "BlueStacks_nxt", "HD-Adb.exe")
+            if os.path.isfile(path):
+                return path
+    return None
+
+
 def find_adb():
     """Return a usable adb.exe path or None."""
     path = shutil.which("adb")
@@ -81,6 +91,9 @@ def find_adb():
     if path:
         return path
     path = _platform_tools_adb()
+    if path:
+        return path
+    path = _find_bluestacks_adb()
     if path:
         return path
     path = _find_msi_adb()
@@ -215,11 +228,13 @@ class EmulatorAdb:
             return None
         return frame
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #1)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #1: the one ADB tap every input goes through
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # └──
     def tap(self, x, y):
         """Tap at guest pixel coordinates."""
         if not self._connected:

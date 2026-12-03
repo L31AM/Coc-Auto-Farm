@@ -11,11 +11,13 @@ class AutomationController:
             raise ValueError("AutomationController requires a connected EmulatorAdb (ADB-only mode)")
         self.adb = adb
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #2)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #2: the tap wrapper the bot calls
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # └──
     def click(self, x, y=None):
         """
         Tap at coordinates (guest pixels). A single (x, y) tuple may also

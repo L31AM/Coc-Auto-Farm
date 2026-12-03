@@ -5,9 +5,11 @@ A **thread-safe** automation bot for Clash of Clans farming on LDPlayer. It scre
 ## Features
 
 - **Background farming**: input + capture go through ADB, so the emulator window does not need focus or visibility
-- **Edge spam attack**: one troop type dropped at random spots around the base edge in waves, plus up to 4 heroes (upgrading heroes are skipped) with their ability and equipment fired automatically
+- **Always attacks**: no loot thresholds — every base found is attacked
+- **Edge attack**: a set number of troops (default 22, a GUI setting) dropped at random spots around the base edge, plus up to 4 heroes (upgrading heroes are skipped) with their ability and equipment fired automatically
 - **Leave at 50%**: reads the overall damage and ends the battle at a set percentage, with fail-safes (damage stalled, time limit, unreadable damage) so a bad raid never hangs
-- **Session limit + stats**: set a max run time (up to 120 min); a dashboard shows raids, success/failed, skipped bases, average damage and loot per hour, and every raid is logged to `logs/raids.csv`
+- **Popup recovery**: daily chests and "tap to continue" screens are clicked through when they block the flow
+- **Session limit + stats**: set a max run time (up to 120 min); a dashboard shows raids, success/failed, average damage and loot per hour, and every raid is logged to `logs/raids.csv`
 - **Button calibration**: click the fixed buttons once on a screenshot (`python calibrate.py`); positions are stored as normalized coordinates and scaled to any resolution
 - **No retraining**: after a game update that moves buttons, just recalibrate (click the buttons again) instead of retraining YOLO
 - **YOLO + OCR for dynamic content**: base layout, Gold/Elixir/Dark Elixir values, post-battle loot are still detected per base
@@ -70,7 +72,7 @@ Or manually:
 python main.py
 ```
 
-The GUI lets you set **thresholds** (minimum resources to attack), **goals** (total resources before stopping), Start/Stop, and a live log. **F12** stops the farm.
+The GUI lets you set **Troops to deploy**, **goals** (total resources before stopping), **Max run** minutes, Start/Stop, and a live log. **F12** stops the farm.
 
 ### Selecting the emulator
 

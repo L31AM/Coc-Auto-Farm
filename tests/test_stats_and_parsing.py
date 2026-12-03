@@ -28,14 +28,12 @@ def test_iou():
 
 def test_stats_summary():
     s = SessionStats(start=0)
-    s.record_skip()
     s.record_raid(SUCCESS, 55, 300_000, 200_000, 1_000, 40)
     s.record_raid(STALLED, 30, 100_000, 100_000, 0, 50)
     out = s.summary(now=1800)  # half an hour
     assert out["raids"] == 2
     assert out["success"] == 1
     assert out["failed"] == 1
-    assert out["skipped"] == 1
     assert out["avg_damage"] == 42  # round(42.5) -> banker's rounding
     assert out["gold"] == 400_000
     assert out["gold_h"] == 800_000
@@ -58,3 +56,19 @@ def test_raids_csv_writes_header_once(tmp_path):
         rows = list(csv.DictReader(f))
     assert [r["result"] for r in rows] == [SUCCESS, STALLED]
     assert rows[1]["gold"] == "4"
+
+
+def test_find_icon_finds_and_rejects():
+    import numpy as np
+
+    from vision import find_icon
+
+    rng = np.random.default_rng(0)
+    frame = rng.integers(0, 255, (400, 600), dtype=np.uint8)
+    icon = frame[330:370, 200:240].copy()  # a 40x40 patch inside the bar area
+    pos, score = find_icon(frame, icon, y_from=300)
+    assert pos == (220, 350) and score > 0.99
+    # a picture that is not on screen: no position, low score reported
+    other = rng.integers(0, 255, (40, 40), dtype=np.uint8)
+    pos, score = find_icon(frame, other, y_from=300)
+    assert pos is None and score < 0.7

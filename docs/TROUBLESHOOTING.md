@@ -108,11 +108,19 @@ always available as a fallback. To restore F12, try running the terminal as
 Administrator so the `keyboard` library can register global hotkeys.
 ## A hero that is available is reported as "skipped"
 
-The log says `hero_N: not in the troop bar (upgrading?), skipped` although the
-hero is ready. The saved icon picture no longer matches (a new skin, a game
-update, or it was clicked off-centre). Fix: run `calibrate.py`, click the
-hero's row, Recapture on the battle screen, click the centre of its icon, Save.
-If it still misses, lower `attack.hero_match` (e.g. `0.7`).
+The log says `hero_N: not found in the troop bar (match 0.52 < 0.70) ... skipped`
+although the hero is ready. The saved icon picture does not match what is in
+the bar. Common causes:
+
+- It was calibrated on another screen (army / training screen). Calibrate it
+  **in a battle, before deploying anything**.
+- It was clicked off-centre, or a new skin / game update changed the icon.
+- The emulator resolution changed after calibrating.
+
+Fix: run `calibrate.py`, click the hero's row, start a battle, press
+Recapture, click the centre of the icon, Save. The bar the bot saw is saved to
+`logs/hero_miss_<name>.png` — compare it with `templates/<name>.png`. If the
+match score in the log is close (e.g. 0.6), lower `attack.hero_match` to `0.6`.
 
 ## The battle always ends as "ocr_fail" or "stalled" at 0%
 

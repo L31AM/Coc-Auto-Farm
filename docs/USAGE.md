@@ -25,7 +25,6 @@ python calibrate.py
 3. Click the button described at the top, in order:
    - **Attack button** (village screen, bottom-right cluster)
    - **Find Match** (green button)
-   - **Next base** (on the search screen)
    - **Attack** (confirm match)
    - **Army troop slot** (bottom troop bar — your single troop type)
    - **Deploy edge: top / right / bottom / left corner** — the four corners of
@@ -33,14 +32,20 @@ python calibrate.py
      outer buildings; put the **bottom** corner above the troop bar.
    - **Damage %: top-left / bottom-right** — two corners of a box around the
      *overall damage* number in battle (bottom-right of the screen).
-   - **Hero 1–4 icons** (optional) — click the centre of each hero icon in the
-     troop bar while every hero is available. A small picture of each icon is
+   - **Hero 1–4 icons** (optional) — **in a battle, before deploying
+     anything**, click the centre of each hero icon in the troop bar while
+     every hero is available. (Calibrating on another screen, such as the army
+     screen, gives a picture that never matches in battle.) A small picture of each icon is
      saved to `templates/`; in battle the bot searches the bar for it, so a
      hero that is upgrading is simply skipped. Leave unused rows unset.
    - **Surrender / End Battle button** (in battle, bottom-left)
    - **Surrender confirm** (on the quit dialog)
    - **Return Home** (post-battle screen)
    - **Retry spot 1/2/3** (the three taps made when a resource scan fails)
+   - **Popup button** (optional) — e.g. the daily chest's *Open* / *Claim* button
+   - **Popup spam spot** (optional) — an empty spot that is tapped several
+     times (`recovery.popup_clicks`, default 8) to click through rewards and
+     "tap to continue" screens
 4. `Undo` / `Clear selected` / `Clear all` are available if you mis-click.
 5. Press **Save** — this writes `controls` to `settings.json`.
 
@@ -88,10 +93,10 @@ connection fails. There is no window picking.
 
 | Control | Description |
 |---------|-------------|
-| Thresholds (Gold / Elixir / Dark Elixir) | Minimum resources on a base before attacking |
+| Troops to deploy | Troop taps per raid (default 22). Raise it at a higher Town Hall |
 | Goals (Gold / Elixir / Dark Elixir) | Total farmed before the bot stops and alerts you |
 | Max run (min) | Session length, 1–120 minutes (default 90). The bot stops on its own when it is up |
-| Session stats | Run time, raids (ok / failed), skipped bases, average damage, loot totals and loot per hour |
+| Session stats | Run time, raids (ok / failed), average damage, loot totals and loot per hour |
 | **Start** | Begin farming (blocked with an alert if buttons are uncalibrated) |
 | **Stop** | Graceful stop against the current phase |
 | Log viewer | Live messages from the worker |
@@ -108,21 +113,25 @@ bot keeps running either way. The status line shows
 - Opens the attack flow (Attack button → Find Match → Attack).
 - Loads its YOLO/OCR models up front when you press **Start** (the status shows
   `loading` first, so the first raid is not slowed down).
-- Scans each base's visible resources; attacks when your thresholds
-  are met, otherwise clicks **Next**.
-- Attacks with **one troop type** spammed around the base: it taps the troop
-  slot, then drops troops at random spots along the calibrated diamond edge
-  (spread around all four sides), in `attack.waves` waves. Then it drops each
-  available **hero** on the edge and, `attack.ability_delay` seconds later,
-  taps each hero again to fire its **ability and equipment**.
+- Waits until the base has loaded (its loot row is readable), then **always
+  attacks** — there are no thresholds and no *Next*.
+- At the start of the battle, before anything is deployed, finds each
+  calibrated **hero** icon in the troop bar (a hero that is upgrading is
+  missing and skipped; the match score is logged).
+- Taps the troop slot and drops **Troops to deploy** troops (default 22) at
+  random spots along the calibrated diamond edge, spread around all four
+  sides. Then drops each found hero on the edge and, `attack.ability_delay`
+  seconds later, taps each hero again to fire its **ability and equipment**.
 - Watches the **overall damage** (OCR, about once a second) and leaves the
   battle as soon as it reaches `attack.exit_percent` (default **50%**).
   Fail-safes end the battle anyway (recorded as *failed*) when:
   damage has not gone up for `stall_seconds` (15), the battle has lasted
   `time_limit` seconds (120), the damage could not be read
   `ocr_fail_limit` times in a row (10), or the game ended the battle itself.
-- If a scan can't read the gold/elixir labels (usually a screen still loading),
-  backs out and restarts the raid loop instead of ending the session. The first
+- If a scan can't read the gold/elixir labels (usually a popup such as a daily
+  chest, or a screen still loading), it first **clicks through popups** (the
+  popup button, then the popup spam spot several times), then backs out and
+  restarts the raid loop instead of ending the session. The first
   consecutive *resource*-scan failure taps `surr` (the values are often hidden
   behind a dialog/battle); after that it taps the calibrated retry spots
   (`retry_btn_1`, `retry_btn_2`, `retry_btn_3`). Each failure also pushes a
@@ -150,7 +159,7 @@ emulator is slow and a step fires before the screen is ready:
 The attack is tuned under `attack` (not `waits`); list only what you change:
 
 ```json
-{ "attack": { "taps": 200, "waves": 4, "exit_percent": 50, "ability_delay": 8 } }
+{ "attack": { "taps": 22, "waves": 1, "exit_percent": 50, "ability_delay": 8 } }
 ```
 
 See `docs/CONFIGURATION.md` for every `attack` key.
@@ -173,7 +182,7 @@ in-game loot screen.
 
 During a battle the log shows each new damage reading (`damage 37%`) and the
 result (`battle over: success at 52% damage`). At the end of a session the
-summary line gives raids, ok/failed, skipped bases, average damage and loot.
+summary line gives raids, ok/failed, average damage and loot.
 
 Each tap line in the log shows the wait that followed it, e.g.
 `tap surr_conf at (987, 603) [0.617, 0.670] wait 1.0s`. The full per-step

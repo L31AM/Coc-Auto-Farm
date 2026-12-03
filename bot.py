@@ -18,16 +18,16 @@ from vision import find_icon
 logger = logging.getLogger(__name__)
 
 
-# ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #3)
-# Tap timing here is fixed and predictable on purpose. Do not add random
-# delays, jitter or "human-like" timing: that only serves to hide automation
-# from Supercell's bot detection, breaks their Terms of Service and can get
-# the account banned.
-# Button waits below are fixed values, not ranges.
+# ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #3: fixed wait after each button press
+# │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+# │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+# │ here, or around any call to this code. That only hides automation from
+# │ Supercell's bot detection, breaks the Terms of Service and can get the
+# │ account banned. Not supported by this project.
+# └──
 DEFAULT_WAITS = {
     AppConfig.ATTACK_BTN_HOME: 0.5,
     AppConfig.FIND_BTN: 0.5,
-    AppConfig.NXT_BTN: 1.5,
     AppConfig.ATTACK_BTN: 0.5,
     AppConfig.SURR_BTN: 1.0,
     AppConfig.SURR_CONF: 1.0,
@@ -71,23 +71,28 @@ def _iou(a, b):
 # Recovery/beat-the-runtime knobs (settings.json -> "recovery").
 DEFAULT_RECOVERY = {
     "scan_restart_limit": 3,
+    # Popups (daily chests, reward screens): after tapping popup_btn, the
+    # popup_spam spot is tapped this many times to click through them.
+    "popup_clicks": 8,
 }
 
-# ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #4)
-# Tap timing here is fixed and predictable on purpose. Do not add random
-# delays, jitter or "human-like" timing: that only serves to hide automation
-# from Supercell's bot detection, breaks their Terms of Service and can get
-# the account banned.
-# Applies to wave_gap, ability_delay and watch_interval below.
+# ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #4: fixed attack timings (wave_gap, ability_delay, watch_interval)
+# │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+# │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+# │ here, or around any call to this code. That only hides automation from
+# │ Supercell's bot detection, breaks the Terms of Service and can get the
+# │ account banned. Not supported by this project.
+# └──
 # Attack knobs (settings.json -> "attack").
 DEFAULT_ATTACK = {
-    # Army: one troop type, spammed around the base edge.
-    "taps": 200,            # total deploy taps (about your army size)
-    "waves": 4,             # taps are split into this many waves
+    # Army: one troop type dropped around the base edge. One tap = one troop
+    # slot used (in game each one summons a group of barbarians + archers).
+    "taps": 22,             # troops to deploy; the GUI field overrides it
+    "waves": 1,             # taps are split into this many waves
     "wave_gap": 1.0,        # seconds between waves
     # Heroes
     "ability_delay": 8.0,   # seconds after the heroes land before their ability
-    "hero_match": 0.8,      # 0..1, how closely a bar icon must match its picture
+    "hero_match": 0.7,      # 0..1, how closely a bar icon must match its picture
     # Leaving the battle
     "exit_percent": 50,     # leave as soon as overall damage reaches this
     "stall_seconds": 15.0,  # fail-safe: damage not rising for this long
@@ -150,13 +155,17 @@ class CocBot:
         self.recovery = {**DEFAULT_RECOVERY, **(recovery or {})}
         self.attack = {**DEFAULT_ATTACK, **(attack or {})}
         self.notifier = notifier or Notifier()
-        # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #5)
-        # Tap timing here is fixed and predictable on purpose. Do not add random
-        # delays, jitter or "human-like" timing: that only serves to hide automation
-        # from Supercell's bot detection, breaks their Terms of Service and can get
-        # the account banned.
-        # self._rng picks deploy SPOTS only; never use it for timing.
-        # Only used to pick deploy spots along the base edge (see edge_points).
+        # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #5: random generator for deploy SPOTS only
+        # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+        # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+        # │ here, or around any call to this code. That only hides automation from
+        # │ Supercell's bot detection, breaks the Terms of Service and can get the
+        # │ account banned. Not supported by this project.
+        # │ WHERE = PLACEMENT. Random spots on the base edge are gameplay (they spread
+        # │ the army around the base). You MAY tune placement only through the
+        # │ calibrated deploy_* corners and attack.taps / attack.waves. Do NOT turn
+        # │ this randomness into timing (no random sleeps, no random tap order delays).
+        # └──
         self._rng = random.Random()
 
         self._stop_event = threading.Event()
@@ -164,14 +173,15 @@ class CocBot:
 
     # ---- Public lifecycle ----
 
-    def start(self, targets, goals, max_minutes=90):
+    def start(self, goals, max_minutes=90, troops=None):
         """
-        Start the farm loop in a daemon thread.
+        Start the farm loop in a daemon thread. Every base found is attacked
+        (there are no loot thresholds).
 
         Args:
-            targets: tuple (gtarget, etarget, detarget) — minimum resources to attack
             goals:   tuple (g_goal, e_goal, de_goal) — total resources to farm before stopping
             max_minutes: stop after this many minutes (1..MAX_SESSION_MINUTES)
+            troops: troops to deploy per raid (overrides attack.taps)
         """
         if self._thread and self._thread.is_alive():
             self._log("Bot is already running")
@@ -191,15 +201,20 @@ class CocBot:
             return
 
         max_minutes = max(1, min(MAX_SESSION_MINUTES, int(max_minutes)))
+        if troops is not None:
+            self.attack["taps"] = max(1, int(troops))
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._farm_loop,
-            args=(targets, goals, max_minutes),
+            args=(goals, max_minutes),
             daemon=True,
         )
         self._thread.start()
         self._set_status("running")
-        self._log(f"Bot started (session limit {max_minutes} min)")
+        self._log(
+            f"Bot started (session limit {max_minutes} min, "
+            f"{self.attack['taps']} troops per raid)"
+        )
 
     def stop(self):
         """Request graceful stop."""
@@ -235,7 +250,7 @@ class CocBot:
         s = stats.summary(time.time())
         return (
             f"{s['raids']} raids ({s['success']} ok / {s['failed']} failed), "
-            f"{s['skipped']} skipped, avg damage {s['avg_damage']}%, "
+            f"avg damage {s['avg_damage']}%, "
             f"Gold {s['gold']} | Elixir {s['elixir']} | Dark {s['delixir']} "
             f"in {s['elapsed_min']} min"
         )
@@ -297,11 +312,13 @@ class CocBot:
 
     # ---- Sleeping with stop awareness ----
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #6)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #6: every wait in the bot
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # └──
     def _sleep(self, seconds: float, why: str | None = None):
         """
         Sleep in small chunks so we can exit quickly when stop is requested.
@@ -338,11 +355,13 @@ class CocBot:
             int(norm["y"] * self.window.win_height),
         )
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #7)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #7: button tap + its fixed wait
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # └──
     def _press_button(self, name: str, wait_after: float | None = None):
         """
         Tap a calibrated UI button and wait the configured amount afterward.
@@ -525,13 +544,17 @@ class CocBot:
         max_y = troop_y - int(0.08 * self.window.win_height)
         return corners, max_y
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #8)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
-    # Deploy taps run back to back; random SPOTS spread the army (gameplay),
-    # but the time between taps must stay as it is.
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #8: troop deploy: tap troop slot, then drop on the edge
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # │ WHERE = PLACEMENT. Random spots on the base edge are gameplay (they spread
+    # │ the army around the base). You MAY tune placement only through the
+    # │ calibrated deploy_* corners and attack.taps / attack.waves. Do NOT turn
+    # │ this randomness into timing (no random sleeps, no random tap order delays).
+    # └──
     def _deploy_army(self):
         """Tap the troop slot, then drop it at random spots on the base edge,
         in ``waves`` waves of equal size."""
@@ -559,7 +582,7 @@ class CocBot:
 
     def _load_hero_templates(self):
         """
-        Pictures of the calibrated hero icons: {name: (image, calib_height)}.
+        Pictures of the calibrated hero icons: {name: (gray image, calib_height)}.
         A hero that was never calibrated, or whose picture is missing, is left
         out (and simply never deployed).
         """
@@ -569,54 +592,81 @@ class CocBot:
             path = entry.get("tpl")
             if not path:
                 continue
-            img = cv2.imread(user_path(path))
+            img = cv2.imread(user_path(path), cv2.IMREAD_GRAYSCALE)
             if img is None:
                 self._log(f"{name}: icon picture {path} missing; recalibrate it")
                 continue
             templates[name] = (img, int(entry.get("h") or 0))
         return templates
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #9)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
-    def _deploy_heroes(self, templates):
+    def _find_heroes(self, templates):
         """
-        Find each hero's icon in the troop bar and drop the hero on the edge.
-        Heroes that are upgrading are not in the bar and are skipped.
-        Returns [(name, icon_xy), ...] for the ability taps later.
+        Look for every hero icon in the troop bar. Runs at the very start of
+        the battle, before any troop is deployed, while every icon still looks
+        exactly like its calibration picture (once a hero is on the field, or
+        selected, its icon changes). Returns [(name, icon_xy), ...].
+
+        A hero that is upgrading is not in the bar and is skipped. The match
+        score is always logged, and on a miss the bar is saved to
+        logs/hero_miss_<name>.png so a wrong calibration is easy to spot.
         """
         if not templates:
             return []
         frame = self.window.capture_window()
-        h = frame.shape[0]
-        corners, max_y = self._deploy_area()
-        bar_top = self._button_coords(self.config.TROOP)[1] - int(0.1 * h)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        h = gray.shape[0]
+        bar_top = self._button_coords(self.config.TROOP)[1] - int(0.12 * h)
+        threshold = float(self.attack["hero_match"])
 
-        deployed = []
+        found = []
         for name, (tpl, calib_h) in templates.items():
             if calib_h and abs(calib_h - h) > 2:
                 s = h / calib_h
                 tpl = cv2.resize(tpl, (max(1, int(tpl.shape[1] * s)), max(1, int(tpl.shape[0] * s))))
-            icon = find_icon(frame, tpl, bar_top, float(self.attack["hero_match"]))
+            icon, score = find_icon(gray, tpl, bar_top, threshold)
             if icon is None:
-                self._log(f"{name}: not in the troop bar (upgrading?), skipped")
+                self._log(
+                    f"{name}: not found in the troop bar (match {score:.2f} < "
+                    f"{threshold:.2f}); upgrading? skipped"
+                )
+                try:
+                    cv2.imwrite(user_path(f"logs/hero_miss_{name}.png"), frame[max(0, bar_top):, :])
+                except Exception as e:
+                    logger.debug(f"hero miss dump failed: {e}")
                 continue
+            logger.debug(f"{name}: found at {icon} (match {score:.2f})")
+            found.append((name, icon))
+        return found
+
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #9: hero deploy on the edge
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # │ WHERE = PLACEMENT. Random spots on the base edge are gameplay (they spread
+    # │ the army around the base). You MAY tune placement only through the
+    # │ calibrated deploy_* corners and attack.taps / attack.waves. Do NOT turn
+    # │ this randomness into timing (no random sleeps, no random tap order delays).
+    # └──
+    def _deploy_heroes(self, heroes):
+        """Drop each hero found by _find_heroes on the base edge."""
+        corners, max_y = self._deploy_area()
+        for name, icon in heroes:
             spot = edge_points(corners, 1, self._rng, max_y)
             if not spot:
                 continue
             self.auto.click(icon)
             self.auto.click(spot[0])
-            deployed.append((name, icon))
             self._log(f"{name}: deployed at {spot[0]}")
-        return deployed
 
-    # ⚠️ INPUT TIMING — DO NOT MODIFY  (docs/DO_NOT_TOUCH.md, #10)
-    # Tap timing here is fixed and predictable on purpose. Do not add random
-    # delays, jitter or "human-like" timing: that only serves to hide automation
-    # from Supercell's bot detection, breaks their Terms of Service and can get
-    # the account banned.
+    # ┌── ⚠️ DO NOT MODIFY — docs/DO_NOT_TOUCH.md #10: hero ability taps
+    # │ WHEN = TIMING. Fixed on purpose: taps run back to back and every wait is
+    # │ a fixed number. NEVER add random delays, jitter or "human-like" pauses
+    # │ here, or around any call to this code. That only hides automation from
+    # │ Supercell's bot detection, breaks the Terms of Service and can get the
+    # │ account banned. Not supported by this project.
+    # └──
     def _use_abilities(self, deployed):
         """Tapping a deployed hero's icon fires its ability and equipment."""
         for name, icon in deployed:
@@ -670,9 +720,11 @@ class CocBot:
 
     def _raid(self, templates):
         """One full attack. Returns (result, damage, battle_ended_itself)."""
+        heroes = self._find_heroes(templates)  # before any troop lands
         self._deploy_army()
-        deployed = [] if self._stop_event.is_set() else self._deploy_heroes(templates)
-        result, damage = self._watch_battle(deployed, time.time())
+        if not self._stop_event.is_set():
+            self._deploy_heroes(heroes)
+        result, damage = self._watch_battle(heroes, time.time())
         ended = result == ENDED
         if ended:
             # Finished by the game: it counts as a success if it got there.
@@ -680,10 +732,24 @@ class CocBot:
         self._log(f"battle over: {result} at {damage}% damage")
         return result, damage, ended
 
+    # ---- Popups (daily chests, reward screens, "tap to continue") ----
+
+    def _clear_popups(self):
+        """
+        Click through a popup that blocks the normal flow: tap popup_btn
+        (e.g. the chest's Open / Claim button), then tap the popup_spam spot
+        recovery.popup_clicks times. Both controls are optional; with neither
+        calibrated this does nothing.
+        """
+        if self.config.POPUP_BTN in self.controls:
+            self._press_button(self.config.POPUP_BTN)
+        if self.config.POPUP_SPAM in self.controls:
+            for _ in range(max(0, int(self.recovery["popup_clicks"]))):
+                self._press_button(self.config.POPUP_SPAM)
+
     # ---- Farm loop ----
 
-    def _farm_loop(self, targets, goals, max_minutes):
-        gtarget, etarget, detarget = targets
+    def _farm_loop(self, goals, max_minutes):
         g_goal, e_goal, de_goal = goals
 
         st_time = time.time()
@@ -745,134 +811,100 @@ class CocBot:
                 if self._stop_event.is_set():
                     break
 
-                # Phase 2: search and decide
-                gave_up = False
-                search = True
-                while search and not self._stop_event.is_set():
-                    if time.time() >= deadline:
-                        # Out of time mid-search: back out to the village.
-                        self._log("session limit reached while searching; leaving")
-                        self._press_button(self.config.SURR_BTN)
-                        break
-
-                    try:
-                        base_treasure = self._scan_treasures()
-                    except ScanFailed as e:
-                        scan_streak += 1
-                        # Notify on every failure, attaching a screenshot of the
-                        # failing screen (captured here, before the recovery taps
-                        # below, so the image is not the post-recovery screen).
-                        self._notify(
-                            f"COC Auto-Farm: scan failed "
-                            f"({scan_streak}/{scan_limit})",
-                            f"{e}"
-                            + (" (stopping)" if scan_streak >= scan_limit else ""),
-                        )
-                        # The resource row is often hidden behind a dialog or a
-                        # lingering battle; on the very first resource-scan
-                        # failure, tap surr to back out and restart Phase 1.
-                        # From the second failure on, use the retry spots.
-                        if isinstance(e, TreasureScanFailed) and scan_streak == 1:
-                            self._log(
-                                f"resource scan failed ({scan_streak}/{scan_limit}): "
-                                f"{e}; tapping surr and restarting phase 1"
-                            )
-                            self._press_button(self.config.SURR_BTN)
-                        else:
-                            self._log(
-                                f"scan failed ({scan_streak}/{scan_limit}): {e}; "
-                                "backing out (retry_btn_1/2/3) and restarting"
-                            )
-                            self._press_button(self.config.RETRY_BTN_1)
-                            self._press_button(self.config.RETRY_BTN_2)
-                            self._press_button(self.config.RETRY_BTN_3)
-                        if scan_streak >= scan_limit:
-                            mins = (time.time() - st_time) // 60
-                            self._alert(
-                                f"error: {e}, in {mins} min "
-                                f"(scan failed {scan_streak}x, stopping)"
-                            )
-                            gave_up = True
-                        search = False
-                        break
-
-                    # A successful scan clears the consecutive-failure streak.
-                    scan_streak = 0
-
-                    current_gold = int(base_treasure.get(self.config.GOLD, 0))
-                    current_elixir = int(base_treasure.get(self.config.ELIXIR, 0))
-                    current_delixir = int(base_treasure.get(self.config.D_ELIXIR, 0))
-
+                # Phase 2: wait until the base is loaded (its loot row is
+                # readable), then attack it whatever the loot.
+                try:
+                    base_treasure = self._scan_treasures()
+                except ScanFailed as e:
+                    scan_streak += 1
+                    # Notify on every failure, attaching a screenshot of the
+                    # failing screen (captured before the recovery taps).
+                    self._notify(
+                        f"COC Auto-Farm: scan failed ({scan_streak}/{scan_limit})",
+                        f"{e}" + (" (stopping)" if scan_streak >= scan_limit else ""),
+                    )
+                    # Usually a popup (daily chest, reward screen) is in the
+                    # way: click through it first. Then, on the very first
+                    # failure, tap surr (backs out of a lingering battle or
+                    # the search screen); from the second on, the retry spots.
                     self._log(
-                        f"base loot: Gold {current_gold} | "
-                        f"Elixir {current_elixir} | Dark {current_delixir}"
+                        f"scan failed ({scan_streak}/{scan_limit}): {e}; "
+                        "clearing popups and restarting"
                     )
-
-                    if not (
-                        current_gold >= gtarget
-                        and current_delixir >= detarget
-                        and current_elixir >= etarget
-                    ):
-                        # Low loot -> next base
-                        stats.record_skip()
-                        self._show_stats(stats)
-                        self._press_button(self.config.NXT_BTN)
-                        continue
-
-                    # Attack
-                    raid_start = time.time()
-                    result, damage, ended = self._raid(templates)
-                    if not ended:
+                    self._clear_popups()
+                    if isinstance(e, TreasureScanFailed) and scan_streak == 1:
                         self._press_button(self.config.SURR_BTN)
-                        self._press_button(self.config.SURR_CONF)
-
-                    post_game = self._scan_post_game()
-                    g_gain = int(post_game.get(self.config.POST_GOLD, 0))
-                    e_gain = int(post_game.get(self.config.POST_ELIXIR, 0))
-                    de_gain = int(post_game.get(self.config.POST_D_ELIXIR, 0))
-
-                    # Only a raid that got this far (loot read) is recorded.
-                    row = stats.record_raid(
-                        result, damage, g_gain, e_gain, de_gain,
-                        time.time() - raid_start,
-                    )
-                    try:
-                        append_raid_csv(csv_path, row)
-                    except OSError as e:
-                        logger.warning(f"could not write {csv_path}: {e}")
-                    self._log(
-                        f"loot this raid: Gold +{g_gain} | Elixir +{e_gain} | "
-                        f"Dark +{de_gain}  ({result}, {damage}%)"
-                    )
-                    self._show_stats(stats)
-
-                    # Watchdog: a raid that collected nothing at all usually
-                    # means the post-battle read failed (e.g. a missed
-                    # surrender) rather than a genuinely empty base, so a run
-                    # of them means the bot is desynced.
-                    if g_gain == 0 and e_gain == 0 and de_gain == 0:
-                        zero_loot_streak += 1
                     else:
-                        zero_loot_streak = 0
-
-                    self._press_button(self.config.RETURN_HOME)
-
-                    if zero_loot_streak >= scan_limit:
+                        self._press_button(self.config.RETRY_BTN_1)
+                        self._press_button(self.config.RETRY_BTN_2)
+                        self._press_button(self.config.RETRY_BTN_3)
+                    if scan_streak >= scan_limit:
                         mins = (time.time() - st_time) // 60
                         self._alert(
-                            f"error: no loot read for {zero_loot_streak} raids "
-                            f"in a row, in {mins} min"
+                            f"error: {e}, in {mins} min "
+                            f"(scan failed {scan_streak}x, stopping)"
                         )
-                        self._notify(
-                            "COC Auto-Farm: no loot read",
-                            f"{zero_loot_streak} raids in a row collected 0 "
-                            f"loot; stopping after {mins} min",
-                        )
-                        gave_up = True
+                        self._set_status("error")
+                        break
+                    continue
 
-                    search = False
+                # A successful scan clears the consecutive-failure streak.
+                scan_streak = 0
+                self._log(
+                    f"base loot: Gold {base_treasure.get(self.config.GOLD, 0)} | "
+                    f"Elixir {base_treasure.get(self.config.ELIXIR, 0)} | "
+                    f"Dark {base_treasure.get(self.config.D_ELIXIR, 0)}"
+                )
 
-                if gave_up:
+                # Attack
+                raid_start = time.time()
+                result, damage, ended = self._raid(templates)
+                if not ended:
+                    self._press_button(self.config.SURR_BTN)
+                    self._press_button(self.config.SURR_CONF)
+
+                post_game = self._scan_post_game()
+                g_gain = int(post_game.get(self.config.POST_GOLD, 0))
+                e_gain = int(post_game.get(self.config.POST_ELIXIR, 0))
+                de_gain = int(post_game.get(self.config.POST_D_ELIXIR, 0))
+
+                # Only a raid that got this far (loot read) is recorded.
+                row = stats.record_raid(
+                    result, damage, g_gain, e_gain, de_gain,
+                    time.time() - raid_start,
+                )
+                try:
+                    append_raid_csv(csv_path, row)
+                except OSError as e:
+                    logger.warning(f"could not write {csv_path}: {e}")
+                self._log(
+                    f"loot this raid: Gold +{g_gain} | Elixir +{e_gain} | "
+                    f"Dark +{de_gain}  ({result}, {damage}%)"
+                )
+                self._show_stats(stats)
+
+                # Watchdog: a raid that collected nothing at all usually
+                # means the post-battle read failed (e.g. a missed
+                # surrender) rather than a genuinely empty base, so a run
+                # of them means the bot is desynced.
+                if g_gain == 0 and e_gain == 0 and de_gain == 0:
+                    zero_loot_streak += 1
+                else:
+                    zero_loot_streak = 0
+
+                self._press_button(self.config.RETURN_HOME)
+
+                if zero_loot_streak >= scan_limit:
+                    mins = (time.time() - st_time) // 60
+                    self._alert(
+                        f"error: no loot read for {zero_loot_streak} raids "
+                        f"in a row, in {mins} min"
+                    )
+                    self._notify(
+                        "COC Auto-Farm: no loot read",
+                        f"{zero_loot_streak} raids in a row collected 0 "
+                        f"loot; stopping after {mins} min",
+                    )
                     self._set_status("error")
                     break
 

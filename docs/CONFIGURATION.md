@@ -38,7 +38,6 @@ Created next to the app. Example:
   "controls": {
     "attack_btn_home": { "x": 0.50, "y": 0.85 },
     "find_btn":       { "x": 0.50, "y": 0.75 },
-    "nxt_btn":        { "x": 0.50, "y": 0.78 },
     "attack_btn":     { "x": 0.50, "y": 0.62 },
     "troop":          { "x": 0.10, "y": 0.92 },
     "deploy_top":     { "x": 0.50, "y": 0.08 },
@@ -65,7 +64,7 @@ Created next to the app. Example:
 | `waits` | Optional per-step pause/grace times in seconds. Only the keys you list are overridden; everything else uses the code defaults below |
 
 `waits` keys (defaults in parentheses). **Button waits** are the pause after a
-tap: `attack_btn_home` (0.5), `find_btn` (0.5), `nxt_btn` (1.5), `attack_btn`
+tap: `attack_btn_home` (0.5), `find_btn` (0.5), `attack_btn`
 (0.5), `surr` (1.0), `surr_conf` (1.0), `return_home` (0.5), `retry_btn_1`
 (0.5), `retry_btn_2` (0.5), `retry_btn_3` (0.5).
 **Scan graces** are the settle time before a scan tries again:
@@ -91,11 +90,11 @@ Only list the keys you want to change.
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `taps` | `200` | Total deploy taps — set it to about your army size (one tap = one troop) |
-| `waves` | `4` | The taps are split into this many waves |
+| `taps` | `22` | Troops to deploy per raid (one tap = one troop). The GUI's *Troops to deploy* field overrides it |
+| `waves` | `1` | The taps are split into this many waves |
 | `wave_gap` | `1.0` | Seconds between waves |
 | `ability_delay` | `8.0` | Seconds after the heroes land before their ability / equipment is fired |
-| `hero_match` | `0.8` | 0–1: how closely a troop-bar icon must match its saved picture. Lower it if a hero that is available is reported as skipped |
+| `hero_match` | `0.7` | 0–1: how closely a troop-bar icon must match its saved picture. Lower it if a hero that is available is reported as skipped |
 | `exit_percent` | `50` | Leave the battle as soon as overall damage reaches this |
 | `stall_seconds` | `15.0` | Fail-safe: leave if damage has not gone up for this long |
 | `time_limit` | `120.0` | Fail-safe: leave after this many seconds of watching |
@@ -159,6 +158,7 @@ tap each — set them in `calibrate.py`).
 
 | Key | Default | Purpose |
 | --- | --- | --- |
+| `popup_clicks` | `8` | How many times the `popup_spam` spot is tapped when clearing a popup (daily chest, reward screen) |
 | `scan_restart_limit` | `3` | How many scans may fail **in a row** before the bot gives up (the first failure is the `surr` tap, the rest use the retry spots). The count resets to 0 as soon as any scan succeeds, so intermittent misses keep the session alive. |
 
 The same limit also drives the **0-loot watchdog**: if that many raids in a row

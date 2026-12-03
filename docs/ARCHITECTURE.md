@@ -111,13 +111,13 @@ clicking the new spots, no YOLO retraining.
    later. A load failure becomes a normal error (log + optional notification).
 1. **Phase 1 — navigate**: `_press_button("attack_btn_home")`,
    `("find_btn")`, `("attack_btn")`, ~0.5s between taps (calibrated).
-2. **Phase 2 — search & decide**: `_scan_treasures()` (YOLO boxes → OCR
-   values). If resources meet targets → `_raid()`:
-   `_deploy_army()` taps the `troop` slot and drops `attack.taps` troops at
+2. **Phase 2 — attack**: `_scan_treasures()` (YOLO boxes → OCR values) only
+   confirms the base has loaded; every base is attacked. `_raid()`:
+   `_find_heroes()` matches each calibrated hero icon in the troop bar
+   **before** anything is deployed (grayscale template match, score logged,
+   bar saved to `logs/hero_miss_<name>.png` on a miss); `_deploy_army()` taps the `troop` slot and drops `attack.taps` troops at
    random spots on the calibrated base diamond (`attack_logic.edge_points`), in
-   `attack.waves` waves; `_deploy_heroes()` finds each calibrated hero icon in
-   the troop bar (`vision.find_icon`) and drops it on the edge, skipping heroes
-   that are not there; `_watch_battle()` OCRs the damage box about once a
+   `attack.waves` waves; `_deploy_heroes()` drops each found hero on the edge; `_watch_battle()` OCRs the damage box about once a
    second, fires the hero abilities after `attack.ability_delay`, and asks
    `attack_logic.BattleWatch` when to leave (success at `exit_percent`, or a
    fail-safe: stalled / time limit / unreadable). If the game ended the battle
@@ -125,7 +125,6 @@ clicking the new spots, no YOLO retraining.
    `_press_button("surr")` + `("surr_conf")`. Then `_scan_post_game()`
    (data-driven loot read), the raid is recorded in `SessionStats` and
    `logs/raids.csv`, and `_press_button("return_home")`.
-   Otherwise the base is counted as skipped and `_press_button("nxt_btn")`.
 3. **Scan-failure recovery**: if a scan gives up it raises `ScanFailed` and the
    loop restarts at Phase 1. Every failure first sends a notification with a
    screenshot of the failing screen (captured before the recovery taps). If the
