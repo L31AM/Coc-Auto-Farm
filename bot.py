@@ -1,14 +1,19 @@
 import logging
+import math
 import os
 import queue
+import random
 import threading
 import time
 
 import cv2
 
-from config import AppConfig
+from attack_logic import ENDED, SUCCESS, BattleWatch, edge_points, parse_percent
+from config import DAMAGE_BOX, DEPLOY_CORNERS, HEROES, REQUIRED_CONTROLS, AppConfig
 from notify import Notifier
+from stats import SessionStats, append_raid_csv
 from utils import user_path
+from vision import find_icon
 
 logger = logging.getLogger(__name__)
 
@@ -24,14 +29,12 @@ DEFAULT_WAITS = {
     AppConfig.RETRY_BTN_1: 0.5,
     AppConfig.RETRY_BTN_2: 0.5,
     AppConfig.RETRY_BTN_3: 0.5,
-    "scan_base_first": 3.0,
-    "scan_base_retry": 2.0,
-    "scan_treasures_first": 1.0,
+    # The base needs a few seconds to load after Find/Next before the loot
+    # row can be read.
+    "scan_treasures_first": 4.0,
     "scan_treasures_retry": 0.5,
     "scan_post_interval": 0.3,
     "scan_post_timeout": 12.0,
-    "attack_settle": 5.0,
-    "attack_wave_settle": 5.0,
 }
 
 # ntfy.sh caps attachments at 2 MB, so notification captures are downscaled and
@@ -64,32 +67,29 @@ DEFAULT_RECOVERY = {
     "scan_restart_limit": 3,
 }
 
-# Multi-wave attack knobs (settings.json -> "attack"). The bot keeps re-deploying
-# goblin waves until at least `drain_ratio` of the resource providers counted at
-# scan time are gone, or `time_limit` seconds (measured from the first sweep)
-# have elapsed, whichever comes first. There is no wave cap on purpose: the
-# clock is the only guaranteed stop (the bot cannot read remaining troops).
+# Attack knobs (settings.json -> "attack").
 DEFAULT_ATTACK = {
-    "drain_ratio": 0.8,
-    "time_limit": 30.0,
+    # Army: one troop type, spammed around the base edge.
+    "taps": 200,            # total deploy taps (about your army size)
+    "waves": 4,             # taps are split into this many waves
+    "wave_gap": 1.0,        # seconds between waves
+    # Heroes
+    "ability_delay": 8.0,   # seconds after the heroes land before their ability
+    "hero_match": 0.8,      # 0..1, how closely a bar icon must match its picture
+    # Leaving the battle
+    "exit_percent": 50,     # leave as soon as overall damage reaches this
+    "stall_seconds": 15.0,  # fail-safe: damage not rising for this long
+    "time_limit": 120.0,    # fail-safe: whole battle (after deploy) in seconds
+    "ocr_fail_limit": 10,   # fail-safe: unreadable damage readings in a row
+    "watch_interval": 1.0,  # seconds between damage readings
 }
 
-# Sweep geometry (preserved from the notebook): tap every `_SWEEP_STEP` px from
-# the left edge to `_SWEEP_RIGHT_MARGIN` before the right edge.
-_SWEEP_STEP = 50
-_SWEEP_RIGHT_MARGIN = 100
-
-# Only rows at least this far *above* the surr button are swept, so a sweep can
-# never land on the surr tap itself.
-_ATTACK_ROW_MARGIN = 100
-
-# Provider rows closer than this (guest px) are merged into a single sweep row,
-# so a gold and an elixir store on the same line are only swept once.
-_ATTACK_ROW_TOLERANCE = 20
+# Hard cap on one session, matching the GUI field (minutes).
+MAX_SESSION_MINUTES = 120
 
 
 class ScanFailed(RuntimeError):
-    """A layout/treasure scan could not read the resources after its retries.
+    """A treasure scan could not read the resources after its retries.
 
     Unlike other RuntimeErrors (ADB failure, uncalibrated button, clean stop),
     this is treated as recoverable: the farm loop taps the retry spots and
@@ -100,17 +100,17 @@ class ScanFailed(RuntimeError):
 class TreasureScanFailed(ScanFailed):
     """The resource (gold/elixir/dark) values could not be detected at all.
 
-    A subclass of :class:`ScanFailed` so callers can special-case it: the first
-    consecutive failure of this kind taps ``surr`` (rather than the retry spots)
-    before restarting Phase 1 — the resource row is often hidden by a dialog or
-    a lingering battle, and ``surr`` backs out of those states.
+    The first consecutive failure of this kind taps ``surr`` (rather than the
+    retry spots) before restarting Phase 1 — the resource row is often hidden
+    by a dialog or a lingering battle, and ``surr`` backs out of those states.
     """
 
 
 class CocBot:
     """
-    Core farming bot. Preserves the exact notebook logic but wraps it in a
-    thread-safe class with graceful stop support and GUI queue messaging.
+    Core farming bot: a daemon thread that searches bases, spams one troop
+    type around the edge, adds the heroes, leaves at the target damage, and
+    reports stats to the GUI through a queue.
     """
 
     def __init__(
@@ -138,41 +138,28 @@ class CocBot:
         self.recovery = {**DEFAULT_RECOVERY, **(recovery or {})}
         self.attack = {**DEFAULT_ATTACK, **(attack or {})}
         self.notifier = notifier or Notifier()
+        # Only used to pick deploy spots along the base edge (see edge_points).
+        self._rng = random.Random()
 
         self._stop_event = threading.Event()
         self._thread = None
 
     # ---- Public lifecycle ----
 
-    def start(self, targets, goals):
+    def start(self, targets, goals, max_minutes=90):
         """
         Start the farm loop in a daemon thread.
 
         Args:
             targets: tuple (gtarget, etarget, detarget) — minimum resources to attack
             goals:   tuple (g_goal, e_goal, de_goal) — total resources to farm before stopping
+            max_minutes: stop after this many minutes (1..MAX_SESSION_MINUTES)
         """
         if self._thread and self._thread.is_alive():
             self._log("Bot is already running")
             return
 
-        missing = [
-            name
-            for name in (
-                self.config.ATTACK_BTN_HOME,
-                self.config.FIND_BTN,
-                self.config.NXT_BTN,
-                self.config.ATTACK_BTN,
-                self.config.S_GOBLIN,
-                self.config.SURR_BTN,
-                self.config.SURR_CONF,
-                self.config.RETURN_HOME,
-                self.config.RETRY_BTN_1,
-                self.config.RETRY_BTN_2,
-                self.config.RETRY_BTN_3,
-            )
-            if name not in self.controls
-        ]
+        missing = [name for name in REQUIRED_CONTROLS if name not in self.controls]
         if missing:
             msg = (
                 "Cannot start: button positions missing for "
@@ -182,17 +169,19 @@ class CocBot:
             self._log(msg)
             self._alert(msg)
             self._notify("COC Auto-Farm: cannot start", msg)
+            self._set_status("error")
             return
 
+        max_minutes = max(1, min(MAX_SESSION_MINUTES, int(max_minutes)))
         self._stop_event.clear()
         self._thread = threading.Thread(
             target=self._farm_loop,
-            args=(targets, goals),
+            args=(targets, goals, max_minutes),
             daemon=True,
         )
         self._thread.start()
         self._set_status("running")
-        self._log("Bot started")
+        self._log(f"Bot started (session limit {max_minutes} min)")
 
     def stop(self):
         """Request graceful stop."""
@@ -218,29 +207,20 @@ class CocBot:
         if self.msg_queue is not None:
             self.msg_queue.put({"type": "status", "state": state})
 
-    def _show_totals(self, totals: dict):
+    def _show_stats(self, stats: SessionStats):
         if self.msg_queue is not None:
-            self.msg_queue.put({"type": "totals", "data": totals})
+            self.msg_queue.put({"type": "stats", "data": stats.summary(time.time())})
 
     @staticmethod
-    def _drain_summary(drains: list) -> str:
-        """End-of-session line: every raid's %drained plus the average."""
-        if not drains:
-            return "drain per raid: none completed"
-        per = ", ".join(f"{d * 100:.0f}%" for d in drains)
-        avg = sum(drains) / len(drains)
+    def _stats_line(stats: SessionStats) -> str:
+        """One-line session summary for the log and notifications."""
+        s = stats.summary(time.time())
         return (
-            f"drain per raid: {per} | "
-            f"average {avg * 100:.0f}% over {len(drains)} raid(s)"
+            f"{s['raids']} raids ({s['success']} ok / {s['failed']} failed), "
+            f"{s['skipped']} skipped, avg damage {s['avg_damage']}%, "
+            f"Gold {s['gold']} | Elixir {s['elixir']} | Dark {s['delixir']} "
+            f"in {s['elapsed_min']} min"
         )
-
-    @staticmethod
-    def _drain_average(drains: list) -> str:
-        """Short ``' | avg drain N%'`` suffix for notifications ('' if no raids)."""
-        if not drains:
-            return ""
-        avg = sum(drains) / len(drains)
-        return f" | avg drain {avg * 100:.0f}%"
 
     # ---- Notifications (best-effort, never disturb the loop) ----
 
@@ -394,41 +374,6 @@ class CocBot:
             f"Could not find treasures {targets} after {max_retries} attempts"
         )
 
-    def _scan_base_layout(self):
-        """
-        Scan for the storehouses available to attack. The fixed UI buttons
-        (surr / s_goblin / nxt_btn) are calibrated controls now, so only the
-        per-base storehouse labels stay on YOLO.
-        Returns dict: {class_name: [(cx_rel, cy_rel), ...], ...}
-        """
-        max_retries = self.config.max_retries
-        targets = [
-            self.config.ELIXIRS,
-            self.config.GOLDS,
-            self.config.D_ELIXIRS,
-        ]
-
-        for attempt in range(1, max_retries + 1):
-            if self._stop_event.is_set():
-                raise RuntimeError("Bot stopped")
-
-            if attempt == 1:
-                self._sleep(self.waits["scan_base_first"], why="base layout scan")
-            else:
-                self._sleep(self.waits["scan_base_retry"], why="base layout scan retry")
-
-            frame = self.window.capture_window()
-            details = self.vision.detect_with_details(frame, targets)
-            if details:
-                return {
-                    cls: [item["center"] for item in items]
-                    for cls, items in details.items()
-                }
-
-        raise ScanFailed(
-            f"Could not find base layout {targets} after {max_retries} attempts"
-        )
-
     def _scan_post_game(self):
         """
         Read the post-battle loot (YOLO boxes -> OCR values), driven by data
@@ -542,210 +487,173 @@ class CocBot:
         except Exception as e:
             logger.debug(f"post-frame dump failed: {e}")
 
-    # ---- Attack logic ----
+    # ---- Attack: one troop spammed around the edge, then heroes ----
 
-    def _provider_counts(self, base: dict) -> dict:
-        """Number of detected stores per provider class in ``base``."""
-        return {
-            cls: len(base.get(cls, []))
-            for cls in (self.config.GOLDS, self.config.ELIXIRS, self.config.D_ELIXIRS)
-        }
+    def _deploy_area(self):
+        """Base-diamond corners and the lowest y a deploy tap may use."""
+        corners = [self._button_coords(name) for name in DEPLOY_CORNERS]
+        troop_y = self._button_coords(self.config.TROOP)[1]
+        # Keep every deploy tap clear of the troop bar.
+        max_y = troop_y - int(0.08 * self.window.win_height)
+        return corners, max_y
 
-    def _count_providers_now(self) -> int | None:
-        """
-        Best-effort single-shot provider count for the pre-surrender reading.
-        Unlike ``_scan_base_layout`` it does not retry and does **not** check the
-        stop event, so it still reads after a manual stop. Returns the total
-        store count, or ``None`` if the frame can't be read (ADB down, etc.).
-        """
-        try:
-            frame = self.window.capture_window()
-            details = self.vision.detect_with_details(
-                frame,
-                [self.config.GOLDS, self.config.ELIXIRS, self.config.D_ELIXIRS],
-            )
-            return sum(self._provider_counts(details).values())
-        except Exception as e:
-            logger.debug(f"pre-surrender provider scan failed: {e}")
-            return None
+    def _deploy_army(self):
+        """Tap the troop slot, then drop it at random spots on the base edge,
+        in ``waves`` waves of equal size."""
+        corners, max_y = self._deploy_area()
+        troop = self._button_coords(self.config.TROOP)
+        taps = max(1, int(self.attack["taps"]))
+        waves = max(1, int(self.attack["waves"]))
+        per_wave = math.ceil(taps / waves)
 
-    def _attack_rows(self, base: dict) -> list:
-        """
-        Guest-pixel y of every sweep row. Rows come from all three provider
-        classes (gold/elixir/dark), keep only the ones at least
-        ``_ATTACK_ROW_MARGIN`` above the surr button (so a sweep never taps
-        surr), and merge rows closer than ``_ATTACK_ROW_TOLERANCE`` so a store is
-        not swept twice.
-        """
-        _, limit = self._button_coords(self.config.SURR_BTN)
-        rows = []
-        for cls in (self.config.GOLDS, self.config.ELIXIRS, self.config.D_ELIXIRS):
-            for item in base.get(cls, []):
-                y = item[1]
-                if y >= limit - _ATTACK_ROW_MARGIN:
-                    continue
-                if any(abs(y - seen) <= _ATTACK_ROW_TOLERANCE for seen in rows):
-                    continue
-                rows.append(y)
-        return rows
-
-    def _sweep_rows(self, rows: list) -> int:
-        """
-        Deploy goblins across every row and return the total tap count. A failing
-        tap is logged with its coordinate and re-raised (aborting the session).
-        """
-        started = time.time()
-        total_taps = 0
-        for k in rows:
-            row_taps = 0
-            for a in range(
-                self.window.win_left,
-                self.window.win_width - _SWEEP_RIGHT_MARGIN,
-                _SWEEP_STEP,
-            ):
-                logger.debug(f"tap sweep at ({a}, {k})")
-                try:
-                    self.auto.click(a, k)
-                except Exception as e:
-                    logger.error(f"deploy tap failed at ({a}, {k}): {e}")
-                    raise
-                row_taps += 1
-            total_taps += row_taps
-            self._log(f"swept row y={k}: {row_taps} taps")
-        self._log(
-            f"attack sweep done: {len(rows)} row(s), {total_taps} taps "
-            f"in {time.time() - started:.1f}s"
-        )
-        return total_taps
-
-    def _initiate_attack(self, base: dict):
-        """
-        Deploy goblin waves until the resource providers are drained. ``base``
-        comes from ``_scan_base_layout``: ``{class_name: [(cx, cy), ...], ...}``;
-        goblin and surr are calibrated controls, not part of the scan.
-
-        The count of providers (gold/elixir/dark stores) seen at scan time is the
-        baseline. Each wave deploys goblins across every provider row, then the
-        base is re-scanned and the remaining provider count compared: if at least
-        ``attack.drain_ratio`` (default 80%) are gone the loop stops, otherwise
-        another wave is deployed — until ``attack.time_limit`` seconds (default
-        90, measured from the first sweep) have passed, a Stop is requested, or a
-        re-scan fails. There is no wave cap: the clock is the only guaranteed
-        stop because the bot cannot read remaining troops.
-
-        A Stop request (F12) is honored before the first deploy and between
-        waves, but never mid-sweep, so a started sweep always completes and troops
-        are not left half-deployed. The final pause before the caller surrenders
-        is ``waits.attack_settle``.
-        """
-        if self._stop_event.is_set():
-            self._log("attack skipped: stop requested before deploy")
-            return
-
-        drain_ratio = float(self.attack.get("drain_ratio", 0.8))
-        time_limit = float(self.attack.get("time_limit", 90.0))
-        wave_settle = self.waits.get("attack_wave_settle", 5.0)
-
-        counts = self._provider_counts(base)
-        total = sum(counts.values())
-        self._log(
-            f"providers at scan: {total} "
-            f"(gold {counts[self.config.GOLDS]} / "
-            f"elixir {counts[self.config.ELIXIRS]} / "
-            f"dark {counts[self.config.D_ELIXIRS]})"
-        )
-
-        current = base
-        started = None
-        wave = 0
-        remaining = total
-        while True:
-            wave += 1
-            rows = self._attack_rows(current)
-            goblin = self._button_coords(self.config.S_GOBLIN)
-            self._log(f"wave {wave}: sweeping {len(rows)} row(s)")
-            self._log(f"tap s_goblin (deploy) at ({goblin[0]}, {goblin[1]})")
-            self.auto.click(goblin)
-            if started is None:
-                started = time.time()
-            self._sweep_rows(rows)
-
-            self._sleep(wave_settle, why="attack wave settle")
-
+        sent = 0
+        for wave in range(1, waves + 1):
             if self._stop_event.is_set():
-                self._log("stop requested between waves; surrendering")
                 break
-
-            elapsed = time.time() - started
-            if elapsed >= time_limit:
-                self._log(
-                    f"attack time limit reached ({elapsed:.0f}s >= "
-                    f"{time_limit:g}s, wave {wave}); surrendering"
-                )
+            self.auto.click(troop)
+            points = edge_points(corners, min(per_wave, taps - sent), self._rng, max_y)
+            for x, y in points:
+                logger.debug(f"deploy tap at ({x}, {y})")
+                self.auto.click(x, y)
+            sent += len(points)
+            self._log(f"wave {wave}/{waves}: {len(points)} troops on the edge")
+            if sent >= taps:
                 break
+            self._sleep(self.attack["wave_gap"], why="wave gap")
+        return sent
 
-            if total == 0:
-                self._log("no providers detected; not re-scanning")
-                break
+    def _load_hero_templates(self):
+        """
+        Pictures of the calibrated hero icons: {name: (image, calib_height)}.
+        A hero that was never calibrated, or whose picture is missing, is left
+        out (and simply never deployed).
+        """
+        templates = {}
+        for name in HEROES:
+            entry = self.controls.get(name) or {}
+            path = entry.get("tpl")
+            if not path:
+                continue
+            img = cv2.imread(user_path(path))
+            if img is None:
+                self._log(f"{name}: icon picture {path} missing; recalibrate it")
+                continue
+            templates[name] = (img, int(entry.get("h") or 0))
+        return templates
 
-            try:
-                current = self._scan_base_layout()
-            except ScanFailed as e:
-                self._log(f"post-wave rescan failed ({e}); surrendering")
-                break
+    def _deploy_heroes(self, templates):
+        """
+        Find each hero's icon in the troop bar and drop the hero on the edge.
+        Heroes that are upgrading are not in the bar and are skipped.
+        Returns [(name, icon_xy), ...] for the ability taps later.
+        """
+        if not templates:
+            return []
+        frame = self.window.capture_window()
+        h = frame.shape[0]
+        corners, max_y = self._deploy_area()
+        bar_top = self._button_coords(self.config.TROOP)[1] - int(0.1 * h)
 
-            counts = self._provider_counts(current)
-            remaining = sum(counts.values())
-            drained = 1.0 - (remaining / total)
-            self._log(
-                f"wave {wave}: providers {remaining}/{total} remaining "
-                f"({drained * 100:.0f}% drained)"
-            )
-            if drained >= drain_ratio:
-                self._log(
-                    f"drain target reached ({drained * 100:.0f}% >= "
-                    f"{drain_ratio * 100:.0f}%) after {wave} wave(s)"
-                )
-                break
+        deployed = []
+        for name, (tpl, calib_h) in templates.items():
+            if calib_h and abs(calib_h - h) > 2:
+                s = h / calib_h
+                tpl = cv2.resize(tpl, (max(1, int(tpl.shape[1] * s)), max(1, int(tpl.shape[0] * s))))
+            icon = find_icon(frame, tpl, bar_top, float(self.attack["hero_match"]))
+            if icon is None:
+                self._log(f"{name}: not in the troop bar (upgrading?), skipped")
+                continue
+            spot = edge_points(corners, 1, self._rng, max_y)
+            if not spot:
+                continue
+            self.auto.click(icon)
+            self.auto.click(spot[0])
+            deployed.append((name, icon))
+            self._log(f"{name}: deployed at {spot[0]}")
+        return deployed
 
-        # Final pre-surrender reading: how many providers are left right now.
-        # A manual stop lands here (the wave loop breaks normally); a hard error
-        # raises earlier and skips this, so an erroring raid is not recorded.
-        drained = None
-        if total > 0:
-            now = self._count_providers_now()
-            fresh = now is not None
-            if fresh:
-                remaining = now
-            remaining = max(0, min(remaining, total))
-            drained = 1.0 - (remaining / total)
-            self._log(
-                f"drain at surrender: providers {remaining}/{total} remaining "
-                f"({drained * 100:.0f}% drained"
-                + ("" if fresh else ", last known")
-                + ")"
-            )
+    def _use_abilities(self, deployed):
+        """Tapping a deployed hero's icon fires its ability and equipment."""
+        for name, icon in deployed:
+            self.auto.click(icon)
+            self._log(f"{name}: ability used")
 
-        settle = self.waits.get("attack_settle", 5.0)
-        self._sleep(settle, why="attack settle before surrender")
-        return drained
+    def _damage_box(self):
+        (x1, y1), (x2, y2) = (self._button_coords(n) for n in DAMAGE_BOX)
+        return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
 
-    # ---- Farm loop (preserved notebook behaviour) ----
+    def _watch_battle(self, deployed, heroes_at):
+        """
+        Read the overall damage about once a second until BattleWatch says to
+        leave, firing hero abilities on the way. Returns (result, best_damage).
+        Result "stopped" means F12 / Stop was pressed.
+        """
+        a = self.attack
+        watch = BattleWatch(
+            time.time(),
+            exit_percent=float(a["exit_percent"]),
+            stall_seconds=float(a["stall_seconds"]),
+            time_limit=float(a["time_limit"]),
+            ocr_fail_limit=int(a["ocr_fail_limit"]),
+        )
+        box = self._damage_box()
+        abilities_due = heroes_at + float(a["ability_delay"]) if deployed else None
+        last_seen = None
 
-    def _farm_loop(self, targets, goals):
+        while True:
+            if self._stop_event.is_set():
+                return "stopped", watch.best
+            now = time.time()
+            if abilities_due is not None and now >= abilities_due:
+                self._use_abilities(deployed)
+                abilities_due = None
+
+            frame = self.window.capture_window()
+            # The game ends the battle by itself when everything is destroyed
+            # or the army is gone; then there is nothing to surrender.
+            if self.vision.detect_with_details(frame, [self.config.RETURN_HOME]):
+                return ENDED, watch.best
+
+            pct = parse_percent(self.vision.read_text(frame, box, "0123456789%"))
+            if pct is not None and pct != last_seen:
+                self._log(f"damage {pct}%")
+                last_seen = pct
+            result = watch.update(pct, now)
+            if result:
+                return result, watch.best
+            self._sleep(float(a["watch_interval"]), why="damage poll")
+
+    def _raid(self, templates):
+        """One full attack. Returns (result, damage, battle_ended_itself)."""
+        self._deploy_army()
+        deployed = [] if self._stop_event.is_set() else self._deploy_heroes(templates)
+        result, damage = self._watch_battle(deployed, time.time())
+        ended = result == ENDED
+        if ended:
+            # Finished by the game: it counts as a success if it got there.
+            result = SUCCESS if damage >= float(self.attack["exit_percent"]) else ENDED
+        self._log(f"battle over: {result} at {damage}% damage")
+        return result, damage, ended
+
+    # ---- Farm loop ----
+
+    def _farm_loop(self, targets, goals, max_minutes):
         gtarget, etarget, detarget = targets
         g_goal, e_goal, de_goal = goals
 
         st_time = time.time()
-        totals = {"gold": 0, "elixir": 0, "delixir": 0}
-        raid_drains = []
+        deadline = st_time + max_minutes * 60
+        stats = SessionStats(st_time)
+        csv_path = user_path(os.path.join("logs", "raids.csv"))
+        templates = self._load_hero_templates()
 
         # Warm up the models up front so there is no stall mid-raid.
         self._set_status("loading")
         try:
             self._log("Loading YOLO + OCR models...")
             self.vision.load()
-            self._log("Models ready")
+            self._log(f"Models ready; heroes calibrated: {len(templates)}")
+            self._show_stats(stats)
 
             self._set_status("farming")
             scan_streak = 0
@@ -753,22 +661,28 @@ class CocBot:
             zero_loot_streak = 0
 
             while not self._stop_event.is_set():
-                # Check total goals
+                if time.time() >= deadline:
+                    msg = f"Session limit of {max_minutes} min reached"
+                    self._log(msg)
+                    self._notify(
+                        "COC Auto-Farm: session over",
+                        f"{msg}. {self._stats_line(stats)}",
+                        success=True,
+                    )
+                    break
+
+                totals = stats.totals
                 if (
                     totals["gold"] >= g_goal
                     and totals["elixir"] >= e_goal
                     and totals["delixir"] >= de_goal
                 ):
-                    e_time = time.time()
-                    mins = (e_time - st_time) // 60
-                    msg = f"Completed in {mins} min"
+                    msg = f"Goals reached in {stats.summary(time.time())['elapsed_min']} min"
                     self._log(msg)
                     self._alert(msg)
                     self._notify(
                         "COC Auto-Farm: completed",
-                        f"Gold {totals['gold']} | Elixir {totals['elixir']} | "
-                        f"Dark {totals['delixir']}, in {mins} min"
-                        + self._drain_average(raid_drains),
+                        self._stats_line(stats),
                         success=True,
                     )
                     break
@@ -790,8 +704,13 @@ class CocBot:
                 gave_up = False
                 search = True
                 while search and not self._stop_event.is_set():
+                    if time.time() >= deadline:
+                        # Out of time mid-search: back out to the village.
+                        self._log("session limit reached while searching; leaving")
+                        self._press_button(self.config.SURR_BTN)
+                        break
+
                     try:
-                        base = self._scan_base_layout()
                         base_treasure = self._scan_treasures()
                     except ScanFailed as e:
                         scan_streak += 1
@@ -802,12 +721,7 @@ class CocBot:
                             f"COC Auto-Farm: scan failed "
                             f"({scan_streak}/{scan_limit})",
                             f"{e}"
-                            + (" (stopping)" if scan_streak >= scan_limit else "")
-                            + (
-                                self._drain_average(raid_drains)
-                                if scan_streak >= scan_limit
-                                else ""
-                            ),
+                            + (" (stopping)" if scan_streak >= scan_limit else ""),
                         )
                         # The resource row is often hidden behind a dialog or a
                         # lingering battle; on the very first resource-scan
@@ -849,67 +763,69 @@ class CocBot:
                         f"Elixir {current_elixir} | Dark {current_delixir}"
                     )
 
-                    if (
+                    if not (
                         current_gold >= gtarget
                         and current_delixir >= detarget
                         and current_elixir >= etarget
                     ):
-                        # Attack
-                        drained = self._initiate_attack(base)
+                        # Low loot -> next base
+                        stats.record_skip()
+                        self._show_stats(stats)
+                        self._press_button(self.config.NXT_BTN)
+                        continue
 
+                    # Attack
+                    raid_start = time.time()
+                    result, damage, ended = self._raid(templates)
+                    if not ended:
                         self._press_button(self.config.SURR_BTN)
                         self._press_button(self.config.SURR_CONF)
 
-                        post_game = self._scan_post_game()
-                        g_gain = int(post_game.get(self.config.POST_GOLD, 0))
-                        e_gain = int(post_game.get(self.config.POST_ELIXIR, 0))
-                        de_gain = int(post_game.get(self.config.POST_D_ELIXIR, 0))
-                        totals["gold"] += g_gain
-                        totals["elixir"] += e_gain
-                        totals["delixir"] += de_gain
-                        self._log(
-                            f"loot this raid: Gold +{g_gain} | Elixir +{e_gain} | "
-                            f"Dark +{de_gain}  (totals Gold {totals['gold']} | "
-                            f"Elixir {totals['elixir']} | Dark {totals['delixir']})"
-                        )
-                        self._show_totals(totals)
+                    post_game = self._scan_post_game()
+                    g_gain = int(post_game.get(self.config.POST_GOLD, 0))
+                    e_gain = int(post_game.get(self.config.POST_ELIXIR, 0))
+                    de_gain = int(post_game.get(self.config.POST_D_ELIXIR, 0))
 
-                        # Only count a raid once it has fully completed: the loot
-                        # read landed in totals. If the session errors during
-                        # surrender or the post-game read, this never runs, so the
-                        # error-time average covers only completed raids.
-                        if drained is not None:
-                            raid_drains.append(drained)
+                    # Only a raid that got this far (loot read) is recorded.
+                    row = stats.record_raid(
+                        result, damage, g_gain, e_gain, de_gain,
+                        time.time() - raid_start,
+                    )
+                    try:
+                        append_raid_csv(csv_path, row)
+                    except OSError as e:
+                        logger.warning(f"could not write {csv_path}: {e}")
+                    self._log(
+                        f"loot this raid: Gold +{g_gain} | Elixir +{e_gain} | "
+                        f"Dark +{de_gain}  ({result}, {damage}%)"
+                    )
+                    self._show_stats(stats)
 
-                        # Watchdog: a raid that collected nothing at all usually
-                        # means the post-battle read failed (e.g. a missed
-                        # surrender) rather than a genuinely empty base, so a run
-                        # of them means the bot is desynced.
-                        if g_gain == 0 and e_gain == 0 and de_gain == 0:
-                            zero_loot_streak += 1
-                        else:
-                            zero_loot_streak = 0
-
-                        self._press_button(self.config.RETURN_HOME)
-
-                        if zero_loot_streak >= scan_limit:
-                            mins = (time.time() - st_time) // 60
-                            self._alert(
-                                f"error: no loot read for {zero_loot_streak} raids "
-                                f"in a row, in {mins} min"
-                            )
-                            self._notify(
-                                "COC Auto-Farm: no loot read",
-                                f"{zero_loot_streak} raids in a row collected 0 "
-                                f"loot; stopping after {mins} min"
-                                + self._drain_average(raid_drains),
-                            )
-                            gave_up = True
-
-                        search = False
+                    # Watchdog: a raid that collected nothing at all usually
+                    # means the post-battle read failed (e.g. a missed
+                    # surrender) rather than a genuinely empty base, so a run
+                    # of them means the bot is desynced.
+                    if g_gain == 0 and e_gain == 0 and de_gain == 0:
+                        zero_loot_streak += 1
                     else:
-                        # Next base (calibrated button; low loot -> skip)
-                        self._press_button(self.config.NXT_BTN)
+                        zero_loot_streak = 0
+
+                    self._press_button(self.config.RETURN_HOME)
+
+                    if zero_loot_streak >= scan_limit:
+                        mins = (time.time() - st_time) // 60
+                        self._alert(
+                            f"error: no loot read for {zero_loot_streak} raids "
+                            f"in a row, in {mins} min"
+                        )
+                        self._notify(
+                            "COC Auto-Farm: no loot read",
+                            f"{zero_loot_streak} raids in a row collected 0 "
+                            f"loot; stopping after {mins} min",
+                        )
+                        gave_up = True
+
+                    search = False
 
                 if gave_up:
                     self._set_status("error")
@@ -919,24 +835,17 @@ class CocBot:
             if "Bot stopped" in str(e):
                 self._log("Bot stopped cleanly")
             else:
-                self._log(f"error: {e}")
-                mins = (time.time() - st_time) // 60
-                self._alert(f"error: {e}, in {mins} min")
-                self._notify(
-                    "COC Auto-Farm: error",
-                    f"{e} (after {mins} min)" + self._drain_average(raid_drains),
-                )
-            self._set_status("error")
+                self._fail(e, stats)
         except Exception as e:
-            self._log(f"error: {e}")
-            mins = (time.time() - st_time) // 60
-            self._alert(f"error: {e}, in {mins} min")
-            self._notify(
-                "COC Auto-Farm: error",
-                f"{e} (after {mins} min)" + self._drain_average(raid_drains),
-            )
-            self._set_status("error")
+            self._fail(e, stats)
         finally:
             self._set_status("stopped")
-            self._show_totals(totals)
-            self._log(self._drain_summary(raid_drains))
+            self._show_stats(stats)
+            self._log("session: " + self._stats_line(stats))
+
+    def _fail(self, e, stats):
+        self._log(f"error: {e}")
+        mins = (time.time() - stats.start) // 60
+        self._alert(f"error: {e}, in {mins} min")
+        self._notify("COC Auto-Farm: error", f"{e}. {self._stats_line(stats)}")
+        self._set_status("error")

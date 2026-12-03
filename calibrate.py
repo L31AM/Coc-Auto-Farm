@@ -3,7 +3,7 @@ Button calibration tool.
 
 Runs standalone (`python calibrate.py`) and works on the CURRENT game state:
 captures the emulator screen via ADB, shows it scaled, and lets you click each
-of the 11 fixed buttons. Positions are stored in settings.json as normalized
+of the fixed buttons (see config.CONTROLS). Positions are stored in settings.json as normalized
 coordinates (fractions of the screen), so they survive resolution changes and
 no YOLO retraining is ever needed.
 
@@ -21,49 +21,33 @@ the progress list, (optionally Recapture to change screens), click the new spot 
 the screenshot, then press Save — the other buttons keep their saved coordinates.
 """
 
-# The eleven calibrated controls, in farm-loop press order, with plain-English
-# descriptions shown in the UI. Everything positionally fixed lives here;
-# YOLO is left with only per-base content (storehouses, resource text).
-BUTTONS = [
-    ("attack_btn_home", "Attack button  (village, bottom right)"),
-    ("find_btn", "Find Match  (green button)"),
-    ("nxt_btn", "Next base  (on the search screen)"),
-    ("attack_btn", "Attack  (confirm the battle)"),
-    ("s_goblin", "Goblin troop  (bottom troop bar)"),
-    ("surr", "Surrender button  (in battle, bottom-left)"),
-    ("surr_conf", "Surrender confirm  (red, on the quit dialog)"),
-    ("return_home", "Return Home  (post-battle button)"),
-    ("retry_btn_1", "Retry spot 1  (tap 1 of 3 when a scan fails)"),
-    ("retry_btn_2", "Retry spot 2  (tap 2 of 3 when a scan fails)"),
-    ("retry_btn_3", "Retry spot 3  (tap 3 of 3 when a scan fails)"),
-]
-
-BUTTON_COLORS = [
-    "#e6194b",
-    "#3cb44b",
-    "#4363d8",
-    "#f58231",
-    "#911eb4",
-    "#00e5ff",
-    "#f032e6",
-    "#ffff33",
-    "#46f0f0",
-    "#d4a017",
-    "#7fbf7f",
-]
-
 import sys
 import time
 import tkinter as tk
 from tkinter import messagebox
 
 import cv2
-import numpy as np
 from PIL import Image, ImageTk
 
-from config import AppConfig
+from config import CONTROLS, HEROES, AppConfig
 from adb import EmulatorAdb
 from settings import load_settings, save_settings
+from utils import user_path
+
+# Every calibrated control comes from config.CONTROLS (shared with the bot).
+# Optional ones (the heroes) may be left unset.
+BUTTONS = [(name, desc) for name, desc, _ in CONTROLS]
+OPTIONAL = {name for name, _, required in CONTROLS if not required}
+
+_PALETTE = [
+    "#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#00e5ff",
+    "#f032e6", "#ffff33", "#46f0f0", "#d4a017", "#7fbf7f",
+]
+BUTTON_COLORS = [_PALETTE[i % len(_PALETTE)] for i in range(len(BUTTONS))]
+
+# Hero icons are saved as a small square picture around the click, this
+# fraction of the screen height on each side of the centre.
+HERO_CROP = 0.035
 
 
 class Calibrator:
@@ -125,7 +109,8 @@ class Calibrator:
         self.status_labels = {}
         for i, (name, desc) in enumerate(BUTTONS):
             row = tk.Frame(list_wrap, bg="#202124")
-            row.pack(fill="x", padx=12, pady=1)
+            half = (len(BUTTONS) + 1) // 2
+            row.grid(row=i % half, column=i // half, sticky="we", padx=12, pady=1)
             dot = tk.Label(
                 row, text="\u25cf", fg=BUTTON_COLORS[i], bg="#202124", font=(None, 11)
             )
@@ -321,6 +306,8 @@ class Calibrator:
         ox, oy = self._to_orig(event.x, event.y)
         im_w, im_h = self._img.shape[1], self._img.shape[0]
         norm = {"x": round(ox / im_w, 5), "y": round(oy / im_h, 5)}
+        if name in HEROES and not self._save_icon(name, ox, oy, norm):
+            return
 
         self._undo_stack.append((name, self.controls.get(name)))
         self.controls[name] = norm
@@ -330,6 +317,23 @@ class Calibrator:
         self._paint_rows()
         self._render()
         self._update_instruction()
+
+    def _save_icon(self, name, ox, oy, norm):
+        """
+        Save the picture around a hero icon click to templates/<name>.png, so
+        the bot can find the hero in the troop bar wherever it sits. Adds the
+        picture path and the screen height to ``norm``.
+        """
+        im_h, im_w = self._img.shape[:2]
+        r = max(4, int(HERO_CROP * im_h))
+        crop = self._img[max(0, oy - r):oy + r, max(0, ox - r):ox + r]
+        rel = f"templates/{name}.png"
+        if crop.size == 0 or not cv2.imwrite(user_path(rel), crop):
+            messagebox.showerror("Save failed", f"Could not save the {name} icon picture.")
+            return False
+        norm["tpl"] = rel
+        norm["h"] = im_h
+        return True
 
     def undo(self):
         if not self._undo_stack:
@@ -369,12 +373,15 @@ class Calibrator:
         self._update_instruction()
 
     def save(self):
-        missing = [name for name, _ in BUTTONS if name not in self.controls]
+        missing = [
+            name for name, _ in BUTTONS
+            if name not in self.controls and name not in OPTIONAL
+        ]
         if missing:
             messagebox.showwarning(
                 "Missing buttons",
                 "Still missing:\n" + "\n".join(f" - {name}" for name in missing)
-                + "\n\nSet every button before saving.",
+                + "\n\nSet every required button before saving (heroes are optional).",
             )
             return
         self.settings["controls"] = self.controls

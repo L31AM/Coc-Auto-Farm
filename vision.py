@@ -198,21 +198,41 @@ class VisionManager:
             str: the value as a plain integer string (separators removed,
             abbreviations expanded), or "0" if nothing readable.
         """
+        raw = self.read_text(frame, bbox, _OCR_ALLOWLIST)
+        value = parse_loot_number(raw)
+        logger.debug(f"OCR bbox={tuple(bbox)} raw={raw!r} -> {value}")
+        return value
+
+    def read_text(self, frame, bbox, allowlist):
+        """OCR the (x1, y1, x2, y2) region; '' if empty or unreadable."""
         if self.reader is None:
             self.load()
 
         x1, y1, x2, y2 = bbox
         region = frame[y1:y2, x1:x2]
-
         if region.size == 0:
-            return "0"
+            return ""
 
         ocr_result = self.reader.readtext(
-            self._preprocess(region), detail=0, allowlist=_OCR_ALLOWLIST
+            self._preprocess(region), detail=0, allowlist=allowlist
         )
-
         # EasyOCR can split a value into several fragments; keep them all.
-        raw = " ".join(str(part) for part in ocr_result) if ocr_result else ""
-        value = parse_loot_number(raw)
-        logger.debug(f"OCR bbox={(x1, y1, x2, y2)} raw={raw!r} -> {value}")
-        return value
+        return " ".join(str(part) for part in ocr_result) if ocr_result else ""
+
+
+def find_icon(frame, template, y_from, threshold=0.8):
+    """
+    Look for ``template`` (a small BGR picture) in the part of ``frame`` below
+    ``y_from`` (the troop bar). Returns the (x, y) centre of the best match, or
+    None if nothing scores at least ``threshold`` (e.g. the hero is upgrading
+    and not in the bar).
+    """
+    strip = frame[max(0, int(y_from)):, :]
+    th, tw = template.shape[:2]
+    if strip.shape[0] < th or strip.shape[1] < tw:
+        return None
+    scores = cv2.matchTemplate(strip, template, cv2.TM_CCOEFF_NORMED)
+    _, best, _, (x, y) = cv2.minMaxLoc(scores)
+    if best < threshold:
+        return None
+    return (x + tw // 2, int(y_from) + y + th // 2)
